@@ -15,6 +15,7 @@ feel what the network is actually for.
 """
 
 import argparse
+import asyncio
 import sys
 
 import numpy as np
@@ -76,11 +77,11 @@ def read_keys(keys):
     return fwd, turn, eat
 
 
-def main():
+async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--train", type=int, default=0)
     ap.add_argument("--seed", type=int, default=7)
-    args = ap.parse_args()
+    args = ap.parse_args(sys.argv[1:] if len(sys.argv) > 1 else [])
 
     seed_brain = None
     if args.train:
@@ -112,11 +113,11 @@ def main():
     while True:
         for e in pygame.event.get():
             if e.type == pygame.QUIT:
-                pygame.quit(); sys.exit()
+                pygame.quit(); return
             if e.type != pygame.KEYDOWN:
                 continue
             if e.key in (pygame.K_ESCAPE, pygame.K_q):
-                pygame.quit(); sys.exit()
+                pygame.quit(); return
             elif e.key == pygame.K_TAB:
                 creatures[focus].player = False
                 focus = (focus + 1) % len(creatures)
@@ -152,7 +153,10 @@ def main():
         draw_panel(screen, fonts, creatures[focus], gen, H, W, clock.get_fps())
         pygame.display.flip()
         clock.tick(60)
+        # Hands control back to the browser. Without this the tab locks up and
+        # the page never paints — on desktop it costs nothing.
+        await asyncio.sleep(0)
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
