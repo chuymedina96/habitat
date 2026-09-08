@@ -255,10 +255,23 @@ let focus = 0, driving = true, firstPerson = false;
 // network's input once the brain is wired — the whole reason for the 3D rewrite
 // (spec §2). Rendered on the sim tick, not every frame; a full-res second pass
 // per frame is exactly how you lose the budget.
-const VW = 64, VH = 48;
+// Two resolutions, because they answer different questions.
+//
+// VW/VH is what the eye RENDERS and what you see in the panel — make this
+// bigger and the demo looks better, at the cost of one larger render pass.
+//
+// BW/BH is what the BRAIN receives, downsampled from that buffer. This one is
+// bounded by evolution, not by the GPU: 128x96x3 would be 36,864 inputs and a
+// million weights into the hidden layer, which is untrainable by mutation and
+// unreadable on a panel. 32x24 greyscale is 768 numbers — enough to tell fruit
+// from water from tree, few enough that selection can actually find structure.
+const VW = 160, VH = 120;      // what you see
+const BW = 32,  BH = 24;       // what it thinks with
 const visionCam = new THREE.PerspectiveCamera(78, VW / VH, 0.1, 120);
 const visionTarget = new THREE.WebGLRenderTarget(VW, VH);
-const visionCtx = document.getElementById("vision").getContext("2d");
+const visionCanvas = document.getElementById("vision");
+visionCanvas.width = VW; visionCanvas.height = VH;
+const visionCtx = visionCanvas.getContext("2d");
 const visionPixels = new Uint8Array(VW * VH * 4);
 const visionImage = visionCtx.createImageData(VW, VH);
 
@@ -277,6 +290,32 @@ function renderVision(c) {
     visionImage.data.set(visionPixels.subarray(src, src + VW * 4), dst);
   }
   visionCtx.putImageData(visionImage, 0, 0);
+  return downsampleForBrain();
+}
+
+// Box-filter down to the brain's resolution. Averaging rather than sampling
+// every Nth pixel matters: point-sampling a 160-wide buffer down to 32 throws
+// away 96% of it, and a fruit two pixels wide simply vanishes between samples.
+const brainInput = new Float32Array(BW * BH);
+function downsampleForBrain() {
+  const sx = VW / BW, sy = VH / BH;
+  for (let y = 0; y < BH; y++) {
+    for (let x = 0; x < BW; x++) {
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let j = (y * sy) | 0; j < ((y + 1) * sy) | 0; j++) {
+        for (let i = (x * sx) | 0; i < ((x + 1) * sx) | 0; i++) {
+          const o = (j * VW + i) * 4;
+          r += visionImage.data[o]; g += visionImage.data[o + 1];
+          b += visionImage.data[o + 2]; n++;
+        }
+      }
+      // Luma, not a flat mean: red fruit against green grass is the single most
+      // important distinction in this world, and averaging RGB equally makes
+      // them nearly the same number.
+      brainInput[y * BW + x] = n ? (0.30 * r + 0.59 * g + 0.11 * b) / (n * 255) : 0;
+    }
+  }
+  return brainInput;
 }
 
 // ── input ────────────────────────────────────────────────────────────────
