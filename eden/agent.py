@@ -42,12 +42,20 @@ class Creature:
         self.ate_from_tree = False
         self.rays = []
         self.kind = 4       # CREATURE — so others can see it
+        # When a human takes over, the brain KEEPS THINKING. Its outputs are
+        # shown greyed beside yours, so you can see what it would have done —
+        # which teaches far more than freezing it would.
+        self.player = False
+        self.intent = (0.0, 0.0, 0.0)
 
     # ── the loop ─────────────────────────────────────────────────────────
-    def step(self, world):
+    def step(self, world, control=None):
         senses, self.rays = look(self, world)
         state = np.concatenate([senses, [self.hunger, self.thirst, self.energy]])
         forward, turn, eat = self.brain.think(state)
+        self.intent = (float(forward), float(turn), float(eat))
+        if control is not None:
+            forward, turn, eat = control
 
         self.heading += float(turn) * TURN_RATE
         # Only forward. Reverse would let a creature solve everything by

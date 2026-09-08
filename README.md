@@ -14,27 +14,52 @@ python3 -m venv .venv
 .venv/bin/python main.py --train 40      # evolve 40 generations first
 ```
 
-`SPACE` pause · `TAB` switch creature · `N` next generation · `R` reset ·
-`F` fast-forward · `ESC` quit
+| key | |
+|---|---|
+| `TAB` | switch creature |
+| `E` | **take / release control** |
+| `WASD` or arrows | move · `SPACE` eat |
+| `N` / `R` | next generation / reset |
+| `V` | toggle vision rays |
+| `F` / `P` | fast-forward / pause |
 
 ---
 
 ## What's on screen
 
-**Left — the garden.** Red circles are food, blue is water, gold in the centre is
-the Tree. The coloured lines fanning out of the selected creature are its vision
-rays, drawn in the colour of whatever each ray hit. You are seeing exactly what
-it sees, at the moment it sees it.
+**Top — the garden.** Red fruit, blue pools, the Tree at the centre. The
+translucent fan out of the selected creature is its vision, coloured by whatever
+each ray hit — you see exactly what it sees, as it sees it.
 
-**Right — the brain.** Its 69 inputs, 24 hidden units and 3 outputs, live. Green
-is positive, red is negative, brightness is magnitude.
+**Bottom — the mind.** 69 inputs, 24 hidden units, 3 outputs, live. Green
+positive, red negative, brightness is magnitude.
 
-Watch the two panels together and the point lands on its own: the creature turns
-because a number changed.
+Watch them together and the point lands on its own: the creature turned because
+a number changed.
+
+## Playing it
+
+Press `E` and you're driving. WASD to move, SPACE to eat.
+
+**The brain does not stop when you take over.** It keeps reading the garden and
+choosing actions, and the panel shows what it *wanted* to do beside what you
+actually did. Steering a creature while watching its brain disagree with you is
+the most direct way to feel what the network is for — and when a trained one
+starts agreeing with you, that's the lesson landing.
+
+Player input goes through the same three numbers a brain outputs — forward,
+turn, eat — rather than a separate movement path. Human and network stay exactly
+comparable, which is the only reason that side-by-side means anything.
 
 ---
 
 ## Why it's built this way
+
+**The static scene is baked once.** Grass, pools, the Tree and every shadow
+never change, so they are drawn into one Surface at startup and blitted whole —
+one operation per frame instead of thousands. Only creatures, fruit and rays are
+drawn live. Measured: **10ms to bake, 2ms per frame**, about 500fps of headroom.
+That is what lets the garden look like a place rather than like circles.
 
 **Rays, not pixels.** The realistic choice is to render a retina and feed it to a
 CNN. That would be a black box, which defeats the entire purpose — and it is the

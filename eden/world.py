@@ -62,8 +62,10 @@ class World:
             self._spawn(FOOD, 7)
         return thing.kind
 
-    def step(self):
+    def step(self, controls=None):
+        """controls: {creature: (forward, turn, eat)} for anyone being driven."""
         self.tick += 1
+        controls = controls or {}
         for c in self.creatures:
             if c.alive:
-                c.step(self)
+                c.step(self, controls.get(c))
