@@ -11,7 +11,7 @@
 # page with the server happily returning 200 for every file.
 set -e
 cd "$(dirname "$0")/stub"
-cp ../../web/{eden.js,brain.js,voice.js,probes.js,lexicon.js} .
+cp ../../web/*.js .        # everything, so a new module is never missed
 python3 - <<'PY'
 p = "eden.js"; s = open(p).read()
 s = s.replace('import * as THREE from "three";',

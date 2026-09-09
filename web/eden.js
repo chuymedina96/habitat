@@ -3,6 +3,7 @@ import { Brain, WORDS } from "./brain.js";
 import { Ears } from "./voice.js";
 import { ProbeSet } from "./probes.js";
 import { CONCEPTS, Lexicon } from "./lexicon.js";
+import { NetViz } from "./netviz.js";
 
 const W = () => window.innerWidth;
 const H = () => window.innerHeight;
@@ -1015,9 +1016,22 @@ addEventListener("mousemove", (e) => {
 });
 
 // ── HUD ──────────────────────────────────────────────────────────────────
-const hidden = document.getElementById("hidden");
-for (let i = 0; i < 24; i++) hidden.appendChild(document.createElement("div"));
-const cells = [...hidden.children];
+const netCanvas = document.getElementById("net");
+// Backing store at device resolution so the curves are not soft on a retina
+// display, while CSS keeps the layout size fixed.
+const NET_W = 560, NET_H = 176;
+netCanvas.width = NET_W * Math.min(devicePixelRatio, 2);
+netCanvas.height = NET_H * Math.min(devicePixelRatio, 2);
+netCanvas.style.width = NET_W + "px";
+netCanvas.style.height = NET_H + "px";
+netCanvas.getContext("2d").scale(Math.min(devicePixelRatio, 2),
+                                 Math.min(devicePixelRatio, 2));
+const netViz = new NetViz(netCanvas, {
+  nVision: N_VISION, nNeeds: N_NEEDS, nWords: WORDS.length,
+  nConcepts: N_CONCEPTS, nHidden: N_HIDDEN,
+});
+// The canvas is scaled, so draw in CSS pixels.
+netCanvas.width = NET_W; netCanvas.height = NET_H;
 
 // Probe rows, built once.
 const lexBox = document.getElementById("lexicon");
@@ -1050,6 +1064,7 @@ function setSigned(el, v) {
   el.style.width = `${w}%`;
 }
 
+let lastDt = 0.016;
 function updateHud(c, fwd, turn, eat) {
   document.getElementById("name").textContent = c.name + (driving ? "  ← you" : "");
   document.getElementById("b-hunger").style.width = `${c.hunger * 100}%`;
@@ -1058,14 +1073,10 @@ function updateHud(c, fwd, turn, eat) {
   setSigned(document.getElementById("a-fwd"), fwd);
   setSigned(document.getElementById("a-turn"), turn);
   setSigned(document.getElementById("a-eat"), eat);
-  // REAL activations now — this is the network's hidden layer, this frame.
-  const h = c.brain.aHid;
-  for (let i = 0; i < cells.length; i++) {
-    const v = Math.min(1, Math.abs(h[i] || 0));
-    cells[i].style.background = (h[i] || 0) >= 0
-      ? `rgb(${26 + 40 * v | 0},${34 + 170 * v | 0},${30 + 80 * v | 0})`
-      : `rgb(${26 + 200 * v | 0},${34 + 40 * v | 0},${30 + 55 * v | 0})`;
-  }
+  // The whole network as one picture: senses on the left, hidden units in the
+  // middle, actions and concept units on the right, with edges lit by what is
+  // actually flowing down them this frame.
+  netViz.draw(c.brain, lastDt);
   const lex = c.lexicon.read();
   lexRows.forEach((row, i) => {
     const m = lex[i];
@@ -1143,6 +1154,7 @@ let acc = 0, frames = 0, fpsT = 0;
 function tick() {
   requestAnimationFrame(tick);
   const dt = Math.min(0.05, clock.getDelta());
+  lastDt = dt;
   const me = crew[focus];
   // Vision before thinking: the brain must eat this frame's pixels.
   acc += dt;

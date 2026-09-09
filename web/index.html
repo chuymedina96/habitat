@@ -30,7 +30,7 @@
     font-size:12px; color:#9db0a4; }
   #vision { image-rendering:pixelated; border-radius:6px; border:1px solid #26332b;
     width:160px; height:120px; background:#000; }
-  #hidden { display:grid; grid-template-columns:repeat(8,1fr); gap:3px; width:132px; }
+  #net { border-radius:8px; background:#0c100e; border:1px solid #1b241e; }
   #hidden div { aspect-ratio:1; border-radius:2px; background:#1a241e; }
   .act { display:grid; grid-template-columns:64px 1fr; gap:5px 9px; align-items:center;
     font-size:12px; color:#c8d6cd; }
@@ -104,9 +104,9 @@
     <div id="probes"></div>
   </div>
 
-  <div class="col">
-    <div class="lbl">Hidden layer</div>
-    <div id="hidden"></div>
+  <div class="col" style="flex:1 1 560px">
+    <div class="lbl">The mind &nbsp;<span style="color:#4e5f55;letter-spacing:0">— edges show what is flowing, not how it is wired</span></div>
+    <canvas id="net"></canvas>
   </div>
 
   <div class="col">

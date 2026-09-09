@@ -1,7 +1,13 @@
 // Browser globals the module touches at load time.
 const el = () => ({
-  getContext: () => ({ createImageData: () => ({ data: new Uint8ClampedArray(4) }),
-                       putImageData(){} }),
+  getContext: () => ({
+    createImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    putImageData(){}, clearRect(){}, beginPath(){}, arc(){}, fill(){}, stroke(){},
+    moveTo(){}, bezierCurveTo(){}, fillRect(){}, fillText(){}, scale(){},
+    createLinearGradient: () => ({ addColorStop(){} }),
+    set fillStyle(v){}, set strokeStyle(v){}, set lineWidth(v){},
+    set font(v){}, set textAlign(v){},
+  }),
   appendChild(){}, addEventListener(){}, classList:{toggle(){}},
   style:{}, textContent:"", innerHTML:"", children:[],
   querySelector: () => el(), width:0, height:0,
