@@ -423,6 +423,29 @@ function downsampleForBrain() {
   return brainInput;
 }
 
+// ── speaking thoughts aloud ──────────────────────────────────────────────
+// "I wasn't able to listen to any thoughts" — so let them say it.
+//
+// Throttled hard and only on CHANGE. A creature narrating every frame is
+// unlistenable, and speaking an unchanged thought makes it sound like a stuck
+// recording rather than a mind.
+let speaking = false;
+let lastSpoken = "", lastSpokeAt = 0;
+
+function speakThought(c) {
+  if (!speaking || !window.speechSynthesis) return;
+  const now = performance.now();
+  if (c.thought === lastSpoken || now - lastSpokeAt < 4500) return;
+  if (window.speechSynthesis.speaking) return;    // never queue up a backlog
+  lastSpoken = c.thought; lastSpokeAt = now;
+  const u = new SpeechSynthesisUtterance(c.thought.replace(/ · /g, ", "));
+  // Different pitch per creature so you can tell who is talking without looking.
+  u.pitch = c.name === "Eve" ? 1.35 : 0.8;
+  u.rate = 1.05;
+  u.volume = 0.85;
+  window.speechSynthesis.speak(u);
+}
+
 // ── evolution ────────────────────────────────────────────────────────────
 // Neuroevolution with ELITISM. The 2D build lost this and fitness collapsed
 // from 3480 back to 465 because both children were mutated and the champion was
@@ -498,6 +521,8 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyE") driving = !driving;
   if (e.code === "KeyM") ears.toggle();
   if (e.code === "KeyT") turbo = !turbo;
+  if (e.code === "KeyV") { speaking = !speaking;
+    if (!speaking) window.speechSynthesis?.cancel(); }
   if (e.code === "KeyR") { localStorage.removeItem("eden.best");
     bestBrain = null; bestFitness = 0; generation = 0; nextGeneration(); }
   if (e.code === "KeyH") document.getElementById("hud").classList.toggle("hidden");
@@ -544,6 +569,7 @@ function updateHud(c, fwd, turn, eat) {
       : `rgb(${26 + 200 * v | 0},${34 + 40 * v | 0},${30 + 55 * v | 0})`;
   }
   document.getElementById("thought").textContent = c.thought;
+  speakThought(c);
   document.getElementById("gen").textContent =
     `gen ${generation} · best ${Math.round(bestFitness)} · ` +
     `now ${Math.round(c.fitness)}${c.alive ? "" : " · DEAD"}` +
@@ -553,6 +579,7 @@ function updateHud(c, fwd, turn, eat) {
   hearing.textContent = ears.unsupported ? "voice unsupported in this browser"
     : !ears.listening ? "press M to listen"
     : recent ? `heard "${flashMsg}"` : "listening…";
+  if (speaking) hearing.textContent += "  · speaking";
   hearing.style.color = recent ? "#e8c86a" : ears.listening ? "#6fc98a" : "#61735f";
 }
 

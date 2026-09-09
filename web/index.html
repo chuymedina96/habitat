@@ -13,10 +13,12 @@
   /* The panel is a DOM overlay, not canvas-drawn. The 2D build painted it with
      pygame primitives into 240px and it was cramped and unreadable — real
      typography and real spacing come free here, and it reflows. */
-  #hud { position:fixed; left:0; right:0; bottom:0; padding:14px 18px;
+  #hud { position:fixed; left:0; right:0; bottom:0; padding:12px 16px;
+    flex-wrap:wrap; max-height:46vh; overflow-y:auto;
     background:linear-gradient(to top, rgba(8,12,10,.96), rgba(8,12,10,.82));
     border-top:1px solid #1e2a22; color:#dfe8e2; display:flex; gap:26px;
     align-items:flex-start; backdrop-filter:blur(8px); transition:transform .25s; }
+  #hud > .col { flex:0 1 auto; min-width:0; }
   #hud.hidden { transform:translateY(100%); }
   .col { display:flex; flex-direction:column; gap:7px; }
   .lbl { font-size:10px; letter-spacing:1.4px; text-transform:uppercase;
@@ -27,15 +29,15 @@
   .needs { display:grid; grid-template-columns:auto 1fr; gap:6px 10px; align-items:center;
     font-size:12px; color:#9db0a4; }
   #vision { image-rendering:pixelated; border-radius:6px; border:1px solid #26332b;
-    width:192px; height:144px; background:#000; }
-  #hidden { display:grid; grid-template-columns:repeat(12,1fr); gap:3px; width:210px; }
+    width:160px; height:120px; background:#000; }
+  #hidden { display:grid; grid-template-columns:repeat(8,1fr); gap:3px; width:132px; }
   #hidden div { aspect-ratio:1; border-radius:2px; background:#1a241e; }
   .act { display:grid; grid-template-columns:64px 1fr; gap:5px 9px; align-items:center;
     font-size:12px; color:#c8d6cd; }
   .sbar { position:relative; height:10px; background:#1c2620; border-radius:3px; }
   .sbar > span { position:absolute; top:0; bottom:0; left:50%; width:1px; background:#3b4a41; }
   .sbar > i { position:absolute; top:0; bottom:0; border-radius:2px; }
-  #keys { margin-left:auto; font-size:11px; line-height:1.75; color:#61735f; text-align:right; }
+  #keys { font-size:11px; line-height:1.75; color:#61735f; text-align:right; }
   #keys b { color:#9db0a4; font-weight:600; }
   #fps { position:fixed; top:10px; right:14px; font-size:11px; color:#4e5f55; }
   #title { position:fixed; top:10px; left:16px; font-size:12px; letter-spacing:2px;
@@ -54,6 +56,13 @@
       <span>thirst</span><div class="bar"><i id="b-thirst" style="width:35%;background:#4a9ed6"></i></div>
       <span>energy</span><div class="bar"><i id="b-energy" style="width:80%;background:#6fc98a"></i></div>
     </div>
+  </div>
+
+  <div class="col" style="flex:1 1 260px;max-width:340px">
+    <div class="lbl">Thinking</div>
+    <div id="thought" style="font-size:13px;line-height:1.65;color:#cfe0d4;min-height:44px">…</div>
+    <div id="gen" style="font-size:11px;color:#8fa896">gen 0</div>
+    <div id="hearing" style="font-size:11px;color:#61735f">press M to listen</div>
   </div>
 
   <div class="col">
@@ -75,18 +84,11 @@
     </div>
   </div>
 
-  <div class="col" style="max-width:250px">
-    <div class="lbl">Thinking</div>
-    <div id="thought" style="font-size:12px;line-height:1.6;color:#b9cabe">…</div>
-    <div id="gen" style="font-size:11px;color:#8fa896;margin-top:2px">gen 0</div>
-    <div id="hearing" style="font-size:11px;color:#61735f;margin-top:4px">press M to listen</div>
-  </div>
-
   <div id="keys">
     <b>W A S D</b> move &nbsp; <b>mouse</b> look<br/>
     <b>C</b> first / third person<br/>
     <b>TAB</b> switch &nbsp; <b>E</b> take control<br/>
-    <b>H</b> hide panel &nbsp; <b>SPACE</b> eat<br/><b>M</b> mic &nbsp; <b>G</b> good &nbsp; <b>N</b> no<br/><b>T</b> turbo ×8 &nbsp; <b>R</b> reset evolution
+    <b>H</b> hide panel &nbsp; <b>SPACE</b> eat<br/><b>M</b> mic &nbsp; <b>G</b> good &nbsp; <b>N</b> no<br/><b>T</b> turbo ×8 &nbsp; <b>R</b> reset evolution<br/><b>V</b> speak thoughts aloud
   </div>
 </div>
 
