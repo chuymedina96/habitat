@@ -361,7 +361,16 @@ function downsampleForBrain() {
       // Luma, not a flat mean: red fruit against green grass is the single most
       // important distinction in this world, and averaging RGB equally makes
       // them nearly the same number.
-      brainInput[y * BW + x] = n ? (0.30 * r + 0.59 * g + 0.11 * b) / (n * 255) : 0;
+      // CENTRED on zero, not 0..1.
+      //
+      // Xavier weight scaling assumes zero-mean inputs. Luma is all positive,
+      // so 768 pixels every one of which pushes the same direction summed to
+      // ~11 before tanh — and 26 of 32 hidden units pinned at ±1. A saturated
+      // layer cannot discriminate anything and the panel is a wall of colour.
+      // Subtracting 0.5 makes bright and dark pull opposite ways, which is what
+      // the initialisation was designed for.
+      brainInput[y * BW + x] = n
+        ? (0.30 * r + 0.59 * g + 0.11 * b) / (n * 255) - 0.5 : 0;
     }
   }
   return brainInput;

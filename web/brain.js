@@ -51,17 +51,24 @@ export class Brain {
   // compare against. So `good` nudges the weights that were ACTIVE toward what
   // was just done, and `no` nudges them away. Crude, closer to dog training
   // than to learning, and honest about being exactly that.
-  reinforce(sign, lr = 0.05) {
+  // lr 0.05 drove an output from -0.28 to -1.000 in thirty nudges — straight
+  // to the rail, where tanh has no gradient left and nothing can move it back.
+  // 0.004 plus a weight clamp keeps reinforcement a nudge rather than a shove.
+  reinforce(sign, lr = 0.004) {
     const [nIn, nHid, nOut] = this.shape;
     for (let j = 0; j < nHid; j++) {
       const h = this.aHid[j];
       if (Math.abs(h) < 0.05) continue;      // idle units learn nothing
       for (let k = 0; k < nOut; k++) {
-        this.w2[j * nOut + k] += sign * lr * h * this.aOut[k];
+        const w = this.w2[j * nOut + k] + sign * lr * h * this.aOut[k];
+        this.w2[j * nOut + k] = Math.max(-2, Math.min(2, w));
       }
       for (let i = 0; i < nIn; i++) {
         const x = this.aIn[i];
-        if (x > 0.02) this.w1[i * nHid + j] += sign * lr * 0.35 * x * h;
+        if (Math.abs(x) > 0.02) {
+          const w = this.w1[i * nHid + j] + sign * lr * 0.35 * x * h;
+          this.w1[i * nHid + j] = Math.max(-2, Math.min(2, w));
+        }
       }
     }
   }
