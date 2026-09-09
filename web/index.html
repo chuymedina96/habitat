@@ -39,6 +39,12 @@
   .sbar > i { position:absolute; top:0; bottom:0; border-radius:2px; }
   #keys { font-size:11px; line-height:1.75; color:#61735f; text-align:right; }
   #keys b { color:#9db0a4; font-weight:600; }
+  .prow { display:grid; grid-template-columns:96px 1fr 92px; gap:8px;
+    align-items:center; font-size:11.5px; color:#9db0a4; margin-bottom:4px; }
+  .pbar { height:9px; background:#1c2620; border-radius:4px; overflow:hidden; }
+  .pbar > i { display:block; height:100%; width:50%; background:#4a5560;
+    border-radius:4px; transition:width .25s, background .4s; }
+  .pacc { font-size:10px; color:#5f7266; text-align:right; }
   #fps { position:fixed; top:10px; right:14px; font-size:11px; color:#4e5f55; }
   #title { position:fixed; top:10px; left:16px; font-size:12px; letter-spacing:2px;
     color:#5d7264; font-weight:700; }
@@ -78,6 +84,11 @@
   <div class="col">
     <div class="lbl">What it sees</div>
     <canvas id="vision" width="64" height="48"></canvas>
+  </div>
+
+  <div class="col" style="flex:1 1 300px;max-width:380px">
+    <div class="lbl">What it knows &nbsp;<span style="color:#4e5f55;letter-spacing:0">— measured, not guessed</span></div>
+    <div id="probes"></div>
   </div>
 
   <div class="col">

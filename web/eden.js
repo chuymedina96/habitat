@@ -11,6 +11,7 @@
 import * as THREE from "three";
 import { Brain, WORDS } from "./brain.js";
 import { Ears } from "./voice.js";
+import { ProbeSet } from "./probes.js";
 
 const W = () => window.innerWidth;
 const H = () => window.innerHeight;
@@ -223,6 +224,7 @@ class Creature {
     this.brain = new Brain(N_SENSES, N_HIDDEN, 3);
     this.thought = "…";
     this.alive = true;
+    this.probes = new ProbeSet(N_HIDDEN);
     this.age = 0; this.eaten = 0; this.drunk = 0; this.tree = false;
     // Head-height camera anchor — this is where first person looks from, so it
     // moves with the walk bob and the view feels like a body rather than a drone.
@@ -423,6 +425,32 @@ function downsampleForBrain() {
   return brainInput;
 }
 
+// Ground truth for probe training. The network never receives any of this; it
+// exists solely to mark the probes' homework.
+function groundTruth(c) {
+  const g = c.group.position;
+  let fruit = 0;
+  const fwdX = Math.sin(c.heading), fwdZ = Math.cos(c.heading);
+  for (const f of fruits) {
+    if (!f.visible) continue;
+    const dx = f.position.x - g.x, dz = f.position.z - g.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 26) continue;
+    // In view = within the ~78° cone the vision camera actually renders.
+    if ((dx * fwdX + dz * fwdZ) / dist > 0.62) { fruit = 1; break; }
+  }
+  let water = 0;
+  for (const pl of pools) if (pl.position.distanceTo(g) < 9) { water = 1; break; }
+  return {
+    fruit,
+    water,
+    tree: TREE.position.distanceTo(g) < 10 ? 1 : 0,
+    hungry: c.hunger > 0.6 ? 1 : 0,
+    thirsty: c.thirst > 0.6 ? 1 : 0,
+    heard: ears.heard.some((v) => v > 0.2) ? 1 : 0,
+  };
+}
+
 // ── the translator ───────────────────────────────────────────────────────
 // An LLM writing first-person narration FROM the network's real readout.
 //
@@ -608,6 +636,19 @@ const hidden = document.getElementById("hidden");
 for (let i = 0; i < 24; i++) hidden.appendChild(document.createElement("div"));
 const cells = [...hidden.children];
 
+// Probe rows, built once.
+const probeBox = document.getElementById("probes");
+const probeRows = ["fruit in view", "water near", "tree near",
+                   "is hungry", "is thirsty", "heard a word"].map((n) => {
+  const row = document.createElement("div");
+  row.className = "prow";
+  row.innerHTML = `<span class="pname">${n}</span>` +
+    `<span class="pbar"><i></i></span><span class="pacc"></span>`;
+  probeBox.appendChild(row);
+  return { name: row.querySelector(".pname"), bar: row.querySelector("i"),
+           acc: row.querySelector(".pacc") };
+});
+
 function setSigned(el, v) {
   const w = Math.min(50, Math.abs(v) * 50);
   el.style.background = v >= 0 ? "#6fc98a" : "#d6706a";
@@ -631,6 +672,20 @@ function updateHud(c, fwd, turn, eat) {
       ? `rgb(${26 + 40 * v | 0},${34 + 170 * v | 0},${30 + 80 * v | 0})`
       : `rgb(${26 + 200 * v | 0},${34 + 40 * v | 0},${30 + 55 * v | 0})`;
   }
+  const pr = c.probes.read();
+  probeRows.forEach((row, i) => {
+    const r = pr[i];
+    row.name.textContent = r.name;
+    row.bar.style.width = `${(r.p * 100).toFixed(0)}%`;
+    // Colour by whether the probe is TRUSTWORTHY, not by what it currently
+    // says. A confident reading from a probe that cannot predict anything is
+    // the exact thing this design exists to prevent.
+    row.bar.style.background =
+      r.verdict === "clear" ? "#6fc98a" :
+      r.verdict === "weak" ? "#c9a86f" : "#4a5560";
+    row.acc.textContent = r.verdict === "learning"
+      ? "learning…" : `${(r.acc * 100).toFixed(0)}% · ${r.verdict}`;
+  });
   document.getElementById("thought").textContent = c.thought;
   speakThought(c);
   const lw = ears.lastWord && performance.now() - ears.lastWord.at < 4000
@@ -685,6 +740,7 @@ function tick() {
     // brain wanted while you did something else.
     const out = feel(c, brainInput, ears.heard);
     c.thought = describe(c, ears.heard);
+    c.probes.update(c.brain.aHid, groundTruth(c));
     for (let k = 0; k < steps; k++) {
       if (c === me && driving) c.update(dt, fwd, turn, eat);
       else c.update(dt, out[0], out[1], out[2]);
