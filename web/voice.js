@@ -30,14 +30,29 @@ export class Ears {
     this.rec.lang = "en-US";
     this.rec.onresult = (e) => {
       const said = e.results[e.results.length - 1][0].transcript.toLowerCase();
-      this.parse(said);
+      this.lastSaid = said;
+      this.parse(said);      // async; fire and forget
     };
+    // Any language. Chrome will still transcribe Spanish reasonably under
+    // en-US, but naming it improves the transcript the interpreter receives.
+    this.rec.lang = navigator.language || "en-US";
     // Chrome stops listening on its own after a pause; restart or the mic
     // silently dies after the first sentence and looks like a bug.
     this.rec.onend = () => { if (this.listening) try { this.rec.start(); } catch {} };
   }
 
-  parse(said) {
+  // Local keyword match first, Gemini as the fallback.
+  //
+  // The keyword pass is instant and free and catches most of what people say in
+  // English. Gemini only runs when that fails, which is where the value is:
+  // "ven aquí", "quédate ahí", "buen trabajo" all land on the right channel
+  // without the creature needing to know a single language.
+  //
+  // Note what Gemini is NOT doing. It maps a phrase onto one of seven signals
+  // the creature already has. It does not decide what the creature does — the
+  // signal still arrives as an input neuron with no authority, and the creature
+  // still has to learn that it means anything.
+  async parse(said) {
     // Match on substrings so "don't eat that" and "no no no" both land. A
     // strict equality check fails on almost everything a person actually says.
     let hit = null;
@@ -45,10 +60,26 @@ export class Ears {
     else if (/\bno\b|bad|stop that/.test(said)) hit = "no";
     else if (/good|yes|nice|well done/.test(said)) hit = "good";
     else hit = WORDS.find((w) => said.includes(w)) || null;
-    if (!hit) return;
+    if (!hit) {
+      hit = await this.interpret(said);
+      if (!hit) { this.lastMiss = said; return; }
+    }
     this.heard[WORDS.indexOf(hit)] = 1;
     this.lastWord = { word: hit, said, at: performance.now() };
     this.onWord(hit, said);
+  }
+
+  async interpret(said) {
+    try {
+      const r = await fetch("http://127.0.0.1:8421/interpret", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ said }),
+      });
+      const d = await r.json();
+      return d.word && d.word !== "none" && WORDS.includes(d.word) ? d.word : null;
+    } catch {
+      return null;   // mind server down — fall back to keywords only
+    }
   }
 
   toggle() {

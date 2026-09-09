@@ -175,46 +175,115 @@ const senseBuf = new Float32Array(N_SENSES);
 // asset pipeline and no download. The spec's plan to swap in a rigged Mixamo
 // character stands — this is the placeholder that proves the rig points, the
 // cameras and the walk cycle all work first.
-function makeBody(skin, cloth) {
+function makeBody(skin, cloth, hairCol = 0x2b1f16) {
+  // Built from primitives, but with ANATOMY rather than a stack of capsules.
+  //
+  // The single biggest readability win is jointed limbs: an upper and lower
+  // segment with a hinge between them. A one-piece leg swinging from the hip
+  // reads as a pendulum; a knee that bends reads as walking. That is what
+  // separates "shape moving around" from "someone walking", and it costs four
+  // extra meshes.
+  //
+  // The rigged Mixamo GLB in SPEC_SHEET_3D 4.2 remains the plan — see
+  // loadCharacter() below, which is ready for the file. This is what the scene
+  // looks like until that asset exists.
   const g = new THREE.Group();
-  const skinMat = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.75 });
-  const clothMat = new THREE.MeshStandardMaterial({ color: cloth, roughness: 0.9 });
+  const skinMat  = new THREE.MeshStandardMaterial({ color: skin,  roughness: 0.62 });
+  const clothMat = new THREE.MeshStandardMaterial({ color: cloth, roughness: 0.92 });
+  const darkMat  = new THREE.MeshStandardMaterial({ color: 0x2e2620, roughness: 0.95 });
 
-  const hips = new THREE.Group(); hips.position.y = 0.95; g.add(hips);
+  const hips = new THREE.Group(); hips.position.y = 0.92; g.add(hips);
 
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.26, 0.5, 4, 12), clothMat);
-  torso.position.y = 0.36; torso.castShadow = true; hips.add(torso);
+  // Torso: two tapered sections so there is a waist and a chest, not a tube.
+  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.17, 0.26, 12), clothMat);
+  pelvis.position.y = 0.10; pelvis.castShadow = true; hips.add(pelvis);
+  const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.24, 0.44, 12), clothMat);
+  chest.position.y = 0.44; chest.castShadow = true; hips.add(chest);
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 12), clothMat);
+  belly.scale.set(1, 0.78, 0.82); belly.position.y = 0.26; hips.add(belly);
 
-  const neck = new THREE.Group(); neck.position.y = 0.76; hips.add(neck);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.23, 18, 16), skinMat);
-  head.scale.set(0.92, 1.06, 0.94); head.castShadow = true; neck.add(head);
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.14, 8), skinMat);
-  nose.rotation.x = Math.PI / 2; nose.position.set(0, -0.01, 0.23); neck.add(nose);
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.235, 16, 12,
-    0, 6.28, 0, 1.5), new THREE.MeshStandardMaterial({ color: 0x2b1f16 }));
-  hair.position.y = 0.02; neck.add(hair);
+  const neckPiece = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.075, 0.11, 8), skinMat);
+  neckPiece.position.y = 0.70; hips.add(neckPiece);
 
-  const shoulders = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.44, 3, 8), clothMat);
-  shoulders.rotation.z = Math.PI / 2; shoulders.position.y = 0.6; hips.add(shoulders);
+  const neck = new THREE.Group(); neck.position.y = 0.78; hips.add(neck);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 20, 18), skinMat);
+  head.scale.set(0.94, 1.12, 1.0); head.position.y = 0.12;
+  head.castShadow = true; neck.add(head);
+  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.108, 14, 12), skinMat);
+  jaw.scale.set(0.92, 0.72, 1.0); jaw.position.set(0, 0.045, 0.028); neck.add(jaw);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.075, 8), skinMat);
+  nose.rotation.x = Math.PI / 2; nose.position.set(0, 0.10, 0.145); neck.add(nose);
+  for (const sx of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 0.3 }));
+    eye.position.set(sx * 0.055, 0.14, 0.118); neck.add(eye);
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), skinMat);
+    ear.scale.set(0.45, 1, 0.75); ear.position.set(sx * 0.135, 0.12, 0.0); neck.add(ear);
+  }
+  const hairMat = new THREE.MeshStandardMaterial({ color: hairCol, roughness: 0.96 });
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.152, 18, 14, 0, 6.28, 0, 1.45), hairMat);
+  hair.scale.set(0.98, 1.1, 1.02); hair.position.y = 0.135; neck.add(hair);
 
   const limbs = {};
   for (const side of [-1, 1]) {
-    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.52, 3, 8), skinMat);
-    arm.geometry.translate(0, -0.28, 0);
-    arm.position.set(side * 0.28, 0.58, 0); arm.castShadow = true; hips.add(arm);
-    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.62, 3, 8), clothMat);
-    leg.geometry.translate(0, -0.33, 0);
-    leg.position.set(side * 0.13, 0.04, 0); leg.castShadow = true; hips.add(leg);
-    limbs[side < 0 ? "armL" : "armR"] = arm;
-    limbs[side < 0 ? "legL" : "legR"] = leg;
+    const tag = side < 0 ? "L" : "R";
+
+    // Arms — shoulder, upper, elbow, forearm, hand.
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * 0.225, 0.60, 0); hips.add(shoulder);
+    const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.24, 4, 8), skinMat);
+    upperArm.geometry.translate(0, -0.14, 0);
+    upperArm.castShadow = true; shoulder.add(upperArm);
+    const elbow = new THREE.Group(); elbow.position.y = -0.28; shoulder.add(elbow);
+    const foreArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.22, 4, 8), skinMat);
+    foreArm.geometry.translate(0, -0.13, 0);
+    foreArm.castShadow = true; elbow.add(foreArm);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), skinMat);
+    hand.scale.set(0.8, 1.05, 0.55); hand.position.y = -0.28; elbow.add(hand);
+    const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.082, 12, 10), clothMat);
+    deltoid.position.set(side * 0.225, 0.60, 0); hips.add(deltoid);
+
+    // Legs — hip, thigh, knee, shin, foot.
+    const hipJoint = new THREE.Group();
+    hipJoint.position.set(side * 0.105, 0.02, 0); hips.add(hipJoint);
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, 0.28, 4, 8), clothMat);
+    thigh.geometry.translate(0, -0.16, 0);
+    thigh.castShadow = true; hipJoint.add(thigh);
+    const knee = new THREE.Group(); knee.position.y = -0.32; hipJoint.add(knee);
+    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.28, 4, 8), clothMat);
+    shin.geometry.translate(0, -0.16, 0);
+    shin.castShadow = true; knee.add(shin);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.055, 0.21), darkMat);
+    foot.position.set(0, -0.35, 0.045); foot.castShadow = true; knee.add(foot);
+
+    Object.assign(limbs, {
+      ["shoulder" + tag]: shoulder, ["elbow" + tag]: elbow,
+      ["hip" + tag]: hipJoint, ["knee" + tag]: knee,
+    });
   }
   return { group: g, hips, neck, head, ...limbs };
 }
 
+// Ready for the rigged asset the spec calls for.
+//
+// I cannot fetch it: Mixamo needs an Adobe login and downloading arbitrary
+// binaries into your project is not something to do unasked. Drop a .glb in
+// web/assets/ and pass its path — this swaps the primitives for a real skinned
+// character and drives whatever walk clip ships with it.
+export async function loadCharacter(url) {
+  const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+  const gltf = await new GLTFLoader().loadAsync(url);
+  const model = gltf.scene;
+  model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+  const mixer = new THREE.AnimationMixer(model);
+  const clips = Object.fromEntries(gltf.animations.map((c) => [c.name.toLowerCase(), c]));
+  return { model, mixer, clips };
+}
+
 class Creature {
-  constructor(name, x, z, skin, cloth) {
+  constructor(name, x, z, skin, cloth, hair = 0x2b1f16) {
     this.name = name;
-    Object.assign(this, makeBody(skin, cloth));
+    Object.assign(this, makeBody(skin, cloth, hair));
     this.group.position.set(x, groundY(x, z), z);
     scene.add(this.group);
     this.heading = Math.random() * 6.28;
@@ -230,7 +299,8 @@ class Creature {
     // Head-height camera anchor — this is where first person looks from, so it
     // moves with the walk bob and the view feels like a body rather than a drone.
     this.eye = new THREE.Object3D();
-    this.eye.position.set(0, 0.1, 0.22);
+    // At the eyes of the new head, not floating in front of the old one.
+    this.eye.position.set(0, 0.14, 0.15);
     this.neck.add(this.eye);
   }
 
@@ -250,61 +320,30 @@ class Creature {
     g.position.y = groundY(g.position.x, g.position.z);
     g.rotation.y = this.heading;
 
-    // Walk cycle. Phase advances with distance travelled, not with time, so the
+    // Walk cycle. Phase advances with distance travelled, not time, so the
     // feet never skate — the classic tell of a fake walk.
     this.phase += this.speed * dt * 2.6;
-    const sw = Math.sin(this.phase) * Math.min(1, this.speed / 3.2);
-    this.legL.rotation.x = sw * 0.85;
-    this.legR.rotation.x = -sw * 0.85;
-    this.armL.rotation.x = -sw * 0.65;
-    this.armR.rotation.x = sw * 0.65;
-    this.hips.position.y = 0.95 + Math.abs(Math.cos(this.phase)) * 0.055
-                                * Math.min(1, this.speed / 3.2);
+    const amp = Math.min(1, this.speed / 3.2);
+    const sw = Math.sin(this.phase) * amp;
+    const co = Math.cos(this.phase) * amp;
 
-    this.age += dt;
+    this.hipL.rotation.x = sw * 0.72;
+    this.hipR.rotation.x = -sw * 0.72;
+    // Knees only ever bend one way. Allowing negative flexion is what makes a
+    // procedural walk look broken-legged, so it is clamped at zero.
+    this.kneeL.rotation.x = Math.max(0, -sw * 0.5 + 0.35 * amp) * 1.3;
+    this.kneeR.rotation.x = Math.max(0, sw * 0.5 + 0.35 * amp) * 1.3;
 
-    // Eat, drink, and touch the Tree. Without any of this, fitness is just age
-    // and evolution selects for standing still — which is exactly what a
-    // creature that cannot interact would learn to do.
-    if (this.eatWish > 0.25) {
-      for (const f of fruits) {
-        if (!f.visible) continue;
-        if (f.position.distanceTo(g.position) < 1.3) {
-          f.visible = false;
-          this.hunger = Math.max(0, this.hunger - 0.42);
-          this.eaten++;
-          // Regrow elsewhere; a garden that strips bare stops teaching after a
-          // minute.
-          setTimeout(() => {
-            const x = (Math.random() - 0.5) * SIZE * 0.8;
-            const z = (Math.random() - 0.5) * SIZE * 0.8;
-            f.position.set(x, groundY(x, z) + 0.32, z);
-            f.visible = true;
-          }, 4000);
-          break;
-        }
-      }
-      for (const p of pools) {
-        if (p.position.distanceTo(g.position) < 4.6) {
-          this.thirst = Math.max(0, this.thirst - 0.5);
-          this.drunk++;
-          break;
-        }
-      }
-      if (TREE.position.distanceTo(g.position) < 3.2) {
-        // THE BREAKING POINT — the one genuinely interesting number this
-        // project produces. Recorded BEFORE hunger is cleared, because after
-        // the bite it reads 0 and the measurement is destroyed.
-        if (!this.tree) {
-          this.brokeAt = this.hunger;
-          brokeLog.push({ gen: generation, name: this.name, hunger: this.hunger });
-          if (brokeLog.length > 60) brokeLog.shift();
-        }
-        this.hunger = 0;          // the Tree clears hunger completely
-        this.tree = true;
-        this.treeBites++;
-      }
-    }
+    this.shoulderL.rotation.x = -sw * 0.55;
+    this.shoulderR.rotation.x = sw * 0.55;
+    this.elbowL.rotation.x = -Math.abs(sw) * 0.45 - 0.15;
+    this.elbowR.rotation.x = -Math.abs(sw) * 0.45 - 0.15;
+
+    // Counter-rotate the torso and bob on each footfall. Both are small and
+    // both are what stop a walk reading as a mannequin sliding forward.
+    this.hips.rotation.y = sw * 0.12;
+    this.hips.position.y = 0.92 + Math.abs(co) * 0.05 * amp;
+    this.neck.rotation.z = -sw * 0.05;
 
     this.hunger = Math.min(1, this.hunger + dt * 0.008);
     this.thirst = Math.min(1, this.thirst + dt * 0.010);
@@ -326,8 +365,8 @@ class Creature {
   }
 }
 
-const adam = new Creature("Adam", -6, 6, 0xd8a373, 0x8a6b46);
-const eve  = new Creature("Eve",   6, -5, 0xe0b089, 0x7a5a80);
+const adam = new Creature("Adam", -6, 6, 0xc9915f, 0x6f5638, 0x1f1810);
+const eve  = new Creature("Eve",   6, -5, 0xd9a679, 0x6d4f72, 0x3a2418);
 const crew = [adam, eve];
 let focus = 0, driving = true, firstPerson = false, turbo = false;
 
@@ -745,7 +784,9 @@ function updateHud(c, fwd, turn, eat) {
   const recent = performance.now() - flashAt < 2200;
   hearing.textContent = ears.unsupported ? "voice unsupported in this browser"
     : !ears.listening ? "press M to listen"
-    : recent ? `heard "${flashMsg}"` : "listening…";
+    : recent ? `"${ears.lastWord?.said || flashMsg}" → ${flashMsg}`
+    : ears.lastMiss ? `"${ears.lastMiss}" → not a signal it knows`
+    : "listening…";
   if (speaking) hearing.textContent += "  · speaking";
   hearing.style.color = recent ? "#e8c86a" : ears.listening ? "#6fc98a" : "#61735f";
 }
