@@ -140,7 +140,131 @@ function scatterRocks(n = 34) {
   mesh.castShadow = true; mesh.receiveShadow = true;
   scene.add(mesh);
 }
-scatterRocks();
+scatterRocks(48);
+
+// ── mountains ────────────────────────────────────────────────────────────
+// A ring of cones well outside the playable area, drawn once and never again.
+// They exist to close the horizon: without them the ground plane just ends and
+// the world reads as a diorama on a table. Cheap because they are static, never
+// shadow-cast, and beyond the fog's far plane so they are already half-dissolved.
+function buildMountains() {
+  const geo = new THREE.ConeGeometry(1, 1, 7, 1);
+  const far = new THREE.MeshStandardMaterial({ color: 0x6d7f8c, roughness: 1, fog: true });
+  const near = new THREE.MeshStandardMaterial({ color: 0x5b7060, roughness: 1, fog: true });
+  for (const [ring, mat, count] of [[132, far, 26], [104, near, 20]]) {
+    const mesh = new THREE.InstancedMesh(geo, mat, count);
+    const m = new THREE.Object3D();
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * 6.28 + Math.random() * 0.2;
+      const r = ring + Math.random() * 26;
+      const h = 26 + Math.random() * 46;
+      m.position.set(Math.cos(a) * r, h * 0.42 - 6, Math.sin(a) * r);
+      m.scale.set(h * (0.6 + Math.random() * 0.5), h, h * (0.6 + Math.random() * 0.5));
+      m.rotation.y = Math.random() * 3;
+      m.updateMatrix();
+      mesh.setMatrixAt(i, m.matrix);
+    }
+    scene.add(mesh);
+  }
+}
+buildMountains();
+
+// ── waterfall ────────────────────────────────────────────────────────────
+// One cliff at the edge with water coming off it. The falling sheet is a single
+// plane whose texture offset scrolls — animating real geometry or a particle
+// system would cost far more and read barely differently at this distance.
+let fallMat = null;
+function buildWaterfall() {
+  const cliffMat = new THREE.MeshStandardMaterial({ color: 0x6a6355, roughness: 1 });
+  const cx = -46, cz = -30;
+  for (const [dx, dz, w, h, d] of [[0, 0, 20, 17, 12], [-9, 3, 12, 12, 9], [9, -2, 11, 14, 8]]) {
+    const rock = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), cliffMat);
+    rock.position.set(cx + dx, groundY(cx, cz) + h / 2 - 2, cz + dz);
+    rock.rotation.y = Math.random() * 0.5;
+    rock.castShadow = true; rock.receiveShadow = true;
+    scene.add(rock);
+  }
+  fallMat = new THREE.MeshStandardMaterial({
+    color: 0xd8ecf5, roughness: 0.1, metalness: 0.2,
+    transparent: true, opacity: 0.72, side: THREE.DoubleSide });
+  const fall = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 16, 1, 6), fallMat);
+  fall.position.set(cx, groundY(cx, cz) + 6.5, cz + 6.1);
+  scene.add(fall);
+  // Mist where it lands.
+  const mist = new THREE.Mesh(new THREE.SphereGeometry(5.2, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0xe8f4f8, transparent: true, opacity: 0.13 }));
+  mist.position.set(cx, groundY(cx, cz) + 0.8, cz + 7);
+  mist.scale.set(1, 0.42, 1);
+  scene.add(mist);
+  // Plunge pool — also a drinking spot.
+  const plunge = new THREE.Mesh(new THREE.CircleGeometry(6.5, 26), waterMat);
+  plunge.rotation.x = -Math.PI / 2;
+  plunge.position.set(cx, groundY(cx, cz) + 0.12, cz + 8);
+  scene.add(plunge);
+  pools.push({ position: plunge.position });
+}
+
+// ── animals ──────────────────────────────────────────────────────────────
+// Deliberately dumb: no brains, no needs, no fitness. They wander on sine waves
+// and exist so the garden is not empty of anything but the two creatures.
+//
+// Kept to simple grouped primitives sharing three materials, and updated with
+// arithmetic rather than physics — a herd of anything with real behaviour would
+// eat the frame budget the two creatures need.
+const animals = [];
+function buildAnimals() {
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xa8825c, roughness: 0.85 });
+  const paleMat = new THREE.MeshStandardMaterial({ color: 0xd8d0c0, roughness: 0.85 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x4e3f30, roughness: 0.9 });
+  for (let i = 0; i < 9; i++) {
+    const deer = Math.random() < 0.6;
+    const mat = deer ? bodyMat : paleMat;
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.34, 0.75, 4, 8), mat);
+    body.rotation.z = Math.PI / 2; body.position.y = 0.78; body.castShadow = true;
+    g.add(body);
+    const neck = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.5, 3, 6), mat);
+    neck.position.set(0.52, 1.1, 0); neck.rotation.z = -0.6; g.add(neck);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), mat);
+    head.scale.set(1.3, 0.85, 0.85); head.position.set(0.78, 1.32, 0); g.add(head);
+    for (const [lx, lz] of [[0.34, 0.2], [0.34, -0.2], [-0.34, 0.2], [-0.34, -0.2]]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.78, 5), darkMat);
+      leg.position.set(lx, 0.39, lz); g.add(leg);
+    }
+    if (deer) for (const sz of [-1, 1]) {
+      const antler = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.45, 4), darkMat);
+      antler.position.set(0.74, 1.6, sz * 0.1); antler.rotation.z = -0.3; g.add(antler);
+    }
+    const a = Math.random() * 6.28, r = 16 + Math.random() * 26;
+    g.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    scene.add(g);
+    // Hold the body directly rather than reaching for children[0] — index
+    // access breaks silently the moment the build order changes.
+    animals.push({ g, body, phase: Math.random() * 6.28,
+                   speed: 0.5 + Math.random() * 0.7,
+                   heading: Math.random() * 6.28 });
+  }
+}
+
+function moveAnimals(dt, t) {
+  for (const a of animals) {
+    a.heading += Math.sin(t * 0.0004 + a.phase) * dt * 0.6;
+    const s = a.speed * (0.55 + 0.45 * Math.sin(t * 0.0007 + a.phase));
+    a.g.position.x += Math.cos(a.heading) * s * dt;
+    a.g.position.z += Math.sin(a.heading) * s * dt;
+    const lim = SIZE * 0.45;
+    // Turn back at the edge rather than clamping — a clamped animal grinds
+    // against an invisible wall forever and looks broken.
+    if (Math.abs(a.g.position.x) > lim || Math.abs(a.g.position.z) > lim) {
+      a.heading += Math.PI;
+      a.g.position.x = Math.max(-lim, Math.min(lim, a.g.position.x));
+      a.g.position.z = Math.max(-lim, Math.min(lim, a.g.position.z));
+    }
+    a.g.position.y = groundY(a.g.position.x, a.g.position.z);
+    a.g.rotation.y = -a.heading;
+    a.body.position.y = 0.78 + Math.abs(Math.sin(t * 0.006 + a.phase)) * 0.03 * s;
+  }
+}
 
 function makeTree(x, z, scale = 1, gold = false) {
   const g = new THREE.Group();
@@ -178,7 +302,7 @@ function makeTree(x, z, scale = 1, gold = false) {
   return g;
 }
 
-for (let i = 0; i < 22; i++) {
+for (let i = 0; i < 46; i++) {
   const a = Math.random() * 6.28, r = 14 + Math.random() * 28;
   makeTree(Math.cos(a) * r, Math.sin(a) * r, 0.8 + Math.random() * 0.7);
 }
@@ -234,6 +358,12 @@ spring.rotation.x = -Math.PI / 2;
 spring.position.set(0, groundY(0, 0) + 0.12, 0);
 scene.add(spring);
 pools.push({ position: new THREE.Vector3(0, 0, 0) });
+
+// Called here, not at their definitions: both need waterMat and pools,
+// which are consts declared in this section. Function declarations hoist;
+// const bindings do not, so calling earlier throws at load.
+buildWaterfall();
+buildAnimals();
 
 // Eden — the garden in 3D.
 //
@@ -639,6 +769,58 @@ function groundTruth(c) {
   };
 }
 
+// ── conversation ─────────────────────────────────────────────────────────
+// Everything you say does TWO things, and separating them is what keeps this
+// honest:
+//
+//   1. It is interpreted into one of seven signals and reaches the network as
+//      input neurons. That may change behaviour. No language involved.
+//   2. Gemini voices a reply, grounded strictly in the creature's real state.
+//      That changes nothing — it is a translation layer, labelled as one.
+//
+// Previously an unrecognised phrase produced "not a signal it knows", which is
+// technically true and useless. Now the creature answers, confused, because a
+// creature that hears a sound it does not understand HAS an experience and the
+// point is to show it.
+let reply = "", replyBusy = false, replyAt = 0;
+
+async function converse(said, c, signal) {
+  if (replyBusy) return;
+  replyBusy = true;
+  reply = "…";
+  const g = c.group.position;
+  const foodNear = fruits.some((f) => f.visible && f.position.distanceTo(g) < 6);
+  const waterNear = pools.some((p) => p.position.distanceTo(g) < 8);
+  try {
+    const r = await fetch("http://127.0.0.1:8421/converse", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        said, signal,
+        hunger: c.hunger, thirst: c.thirst, view: viewSummary(),
+        foodNear, waterNear, moving: c.speed > 1.2,
+        lit: [...c.brain.aHid].filter((v) => Math.abs(v) > 0.5).length,
+      }),
+    });
+    const d = await r.json();
+    reply = d.busy ? "(the translator is rate-limited — try again in a moment)"
+          : d.text || "…";
+    replyAt = performance.now();
+    if (speaking && d.text) sayOutLoud(d.text, c);
+  } catch {
+    reply = "(mind server not running)";
+  }
+  replyBusy = false;
+}
+
+function sayOutLoud(text, c) {
+  if (!window.speechSynthesis) return;
+  window.speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.pitch = c.name === "Eve" ? 1.3 : 0.85;
+  u.rate = 1.0;
+  window.speechSynthesis.speak(u);
+}
+
 // ── the translator ───────────────────────────────────────────────────────
 // An LLM writing first-person narration FROM the network's real readout.
 //
@@ -792,12 +974,13 @@ function nextGeneration() {
 }
 
 // ── ears ─────────────────────────────────────────────────────────────────
-const ears = new Ears((word) => {
+const ears = new Ears((word, said) => {
   // good / no are reinforcement, applied to whoever is in focus RIGHT NOW —
   // the weights that were active a moment ago are the ones being judged.
   if (word === "good") crew[focus].brain.reinforce(+1);
   if (word === "no" || word === "dont") crew[focus].brain.reinforce(-1);
-  flash(word);
+  flash(word || "?");
+  converse(said, crew[focus], word);
 });
 
 let flashMsg = "", flashAt = 0;
@@ -915,6 +1098,11 @@ function updateHud(c, fwd, turn, eat) {
   const lw = ears.lastWord && performance.now() - ears.lastWord.at < 4000
     ? ears.lastWord.word : null;
   narrate(c, lw);
+  const rp = document.getElementById("reply");
+  rp.textContent = reply || (ears.listening
+    ? "say something — it will answer" : "press M to talk to it");
+  rp.style.color = reply && performance.now() - replyAt < 9000 ? "#e2d4a8" : "#5f6f78";
+
   document.getElementById("narration").textContent =
     narrating ? (narration || "thinking…") : "press L for AI narration";
   document.getElementById("narration-from").textContent =
@@ -966,6 +1154,12 @@ function tick() {
   const eat  = keys.Space ? 1 : 0;
 
   ears.decay(dt);
+  const nowMs = performance.now();
+  moveAnimals(dt, nowMs);
+  // Scrolling the material offset is what sells falling water; the geometry
+  // never moves.
+  if (fallMat && fallMat.map) fallMat.map.offset.y -= dt * 1.6;
+  if (fallMat) fallMat.opacity = 0.66 + Math.sin(nowMs * 0.004) * 0.06;
 
   // Turbo runs the SIMULATION faster, not the renderer — the point is to skip
   // time, and rendering every one of those steps is what makes it slow.

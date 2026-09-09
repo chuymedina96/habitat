@@ -74,6 +74,40 @@ Examples:
   "don't touch that tree" -> dont
   "what's the weather" -> none"""
 
+# Conversation.
+#
+# Two things happen to one utterance, and keeping them separate is what keeps
+# this honest:
+#
+#   1. INTERPRETATION maps it onto one of seven signals the creature can
+#      actually receive. That reaches the network as input neurons and may
+#      change behaviour. Nothing about it involves language.
+#
+#   2. CONVERSATION has Gemini voice a REPLY, grounded strictly in the
+#      creature's real internal state. This changes nothing about the creature —
+#      it is a translation layer, and it is labelled as one on screen.
+#
+# The reply must never claim knowledge the creature does not have. It is given
+# the numbers and told to speak only from them.
+CONVERSE_SYSTEM = """You give voice to a simple creature in a garden. It has a tiny neural network for a brain - no language, no names for things, no memory of yesterday. You are TRANSLATING its state into words, not playing a character.
+
+You will be told what a human just said to it, and the creature's real state right now: hunger, thirst, what its eyes can see, what its brain is doing, and whether it recognised the human's words as one of the seven signals it knows.
+
+Reply as the creature, in ONE or TWO short sentences.
+
+Hard rules:
+- Speak ONLY from the state you are given. If hunger is 0.2, it is not hungry.
+- It cannot name things it has not been told it can see. No "apple", no "river" unless the view mentions it.
+- It has no plans and no past. Present tense, immediate.
+- If the human's words were not recognised, it heard a sound and nothing more - say something confused, not something clever.
+- Simple words. This is an animal, not a philosopher.
+- Reply in the SAME LANGUAGE the human used.
+- No quotation marks, no stage directions."""
+
+class RateLimited(Exception):
+    """Distinct from a real failure, so the UI can say "busy" instead of "broken"."""
+
+
 _last = {"t": 0.0}
 _interp_cache = {}
 MIN_GAP = 2.5      # seconds between upstream calls, total
@@ -95,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
 
-    def _gemini(self, system, user, max_tokens=800):
+    def _gemini(self, system, user, max_tokens=800, tries=3):
         """One call, shared by narration and interpretation.
 
         max_tokens 800, not 60: this model spends tokens reasoning before it
@@ -111,13 +145,52 @@ class Handler(BaseHTTPRequestHandler):
             URL, data=json.dumps(payload).encode(),
             headers={"Authorization": f"Bearer {KEY}",
                      "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=20) as r:
-            data = json.loads(r.read())
-        return data["choices"][0]["message"]["content"].strip()
+        # 429 is routine on a free tier, not an outage. Back off and retry
+        # rather than surfacing "Too Many Requests" to someone who is just
+        # talking to a creature.
+        for attempt in range(tries):
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    return json.loads(r.read())["choices"][0]["message"]["content"].strip()
+            except urllib.error.HTTPError as e:
+                if e.code == 429 and attempt < tries - 1:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise RateLimited() if e.code == 429 else e
+        raise RateLimited()
 
     def do_POST(self):
         if not KEY:
             return self._send(503, {"error": "GEMINI_API_KEY not set"})
+
+        if self.path.rstrip("/") == "/converse":
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                st = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                return self._send(400, {"error": "bad json"})
+            said = (st.get("said") or "").strip()
+            if not said:
+                return self._send(400, {"error": "nothing said"})
+            prompt = (
+                f'The human said: "{said}"\n\n'
+                f"Creature state right now:\n"
+                f"  hunger {st.get('hunger', 0):.2f} (1.0 = starving)\n"
+                f"  thirst {st.get('thirst', 0):.2f}\n"
+                f"  its eyes see: {st.get('view', 'unclear shapes')}\n"
+                f"  food within reach: {'yes' if st.get('foodNear') else 'no'}\n"
+                f"  water within reach: {'yes' if st.get('waterNear') else 'no'}\n"
+                f"  moving: {'yes' if st.get('moving') else 'no'}\n"
+                f"  neurons firing: {st.get('lit', 0)} of 32\n"
+                f"  recognised the words as: {st.get('signal') or 'NOT RECOGNISED'}"
+            )
+            try:
+                return self._send(200, {"text": self._gemini(CONVERSE_SYSTEM, prompt),
+                                        "prompt": prompt})
+            except RateLimited:
+                return self._send(200, {"text": "", "busy": True})
+            except Exception as e:
+                return self._send(502, {"error": str(e)[:200]})
 
         if self.path.rstrip("/") == "/interpret":
             n = int(self.headers.get("Content-Length", 0))
@@ -139,6 +212,8 @@ class Handler(BaseHTTPRequestHandler):
                 if word not in ("come", "stop", "eat", "follow", "no", "good",
                                 "dont", "none"):
                     word = "none"
+            except RateLimited:
+                return self._send(200, {"word": "none", "busy": True})
             except Exception as e:
                 return self._send(502, {"error": str(e)[:200]})
             if len(_interp_cache) > 500:

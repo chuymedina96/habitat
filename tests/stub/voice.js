@@ -62,7 +62,14 @@ export class Ears {
     else hit = WORDS.find((w) => said.includes(w)) || null;
     if (!hit) {
       hit = await this.interpret(said);
-      if (!hit) { this.lastMiss = said; return; }
+      if (!hit) {
+        // Not a known signal — but the creature still HEARD something, and
+        // saying nothing back is what made this feel like a command line
+        // rejecting input. It answers, confused.
+        this.lastMiss = said;
+        this.onWord(null, said);
+        return;
+      }
     }
     this.heard[WORDS.indexOf(hit)] = 1;
     this.lastWord = { word: hit, said, at: performance.now() };
