@@ -39,6 +39,10 @@
   .sbar > i { position:absolute; top:0; bottom:0; border-radius:2px; }
   #keys { font-size:11px; line-height:1.75; color:#61735f; text-align:right; }
   #keys b { color:#9db0a4; font-weight:600; }
+  .lrow { display:grid; grid-template-columns:22px 1fr 92px; gap:7px;
+    align-items:center; font-size:11px; color:#8fa2ac; margin-bottom:3px; }
+  .lu { color:#5f7280; font-size:10px; }
+  .lw { font-size:10px; text-align:right; color:#4e5f68; }
   .prow { display:grid; grid-template-columns:96px 1fr 92px; gap:8px;
     align-items:center; font-size:11.5px; color:#9db0a4; margin-bottom:4px; }
   .pbar { height:9px; background:#1c2620; border-radius:4px; overflow:hidden; }
@@ -85,6 +89,11 @@
   <div class="col">
     <div class="lbl">What it sees</div>
     <canvas id="vision" width="64" height="48"></canvas>
+  </div>
+
+  <div class="col" style="flex:1 1 250px;max-width:300px">
+    <div class="lbl">What it says &nbsp;<span style="color:#4e5f55;letter-spacing:0">— meaning discovered, not assigned</span></div>
+    <div id="lexicon"></div>
   </div>
 
   <div class="col" style="flex:1 1 300px;max-width:380px">

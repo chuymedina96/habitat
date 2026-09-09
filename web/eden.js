@@ -1,25 +1,31 @@
-// Eden — the garden in 3D.
-//
-// M1 + M2 of docs/SPEC_SHEET_3D.md: the world, characters with bodies, and
-// first/third person cameras. Brains still to come over the WebSocket.
-//
-// PERFORMANCE drove most of what follows. The budget is 60fps at 1080p, and the
-// three decisions that buy it are: instanced meshes for vegetation (hundreds of
-// objects, one draw call), a single shadow-casting light, and a vision camera
-// that renders at 64x48 on the simulation tick rather than every frame.
-
 import * as THREE from "three";
 import { Brain, WORDS } from "./brain.js";
 import { Ears } from "./voice.js";
 import { ProbeSet } from "./probes.js";
+import { CONCEPTS, Lexicon } from "./lexicon.js";
 
 const W = () => window.innerWidth;
 const H = () => window.innerHeight;
 
 // ── scene ────────────────────────────────────────────────────────────────
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x8fb9c9);
-scene.fog = new THREE.Fog(0x8fb9c9, 45, 130);
+// A gradient sky, not a flat fill. Two colours and a large inverted sphere is
+// the cheapest thing that stops the horizon looking like a wall.
+{
+  const skyGeo = new THREE.SphereGeometry(260, 24, 16);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    uniforms: { top: { value: new THREE.Color(0x6fa8cc) },
+                bot: { value: new THREE.Color(0xf0d9b8) } },
+    vertexShader: "varying vec3 p; void main(){ p = position; " +
+      "gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+    fragmentShader: "uniform vec3 top; uniform vec3 bot; varying vec3 p;" +
+      "void main(){ float h = clamp(p.y/260.0*0.5+0.5, 0.0, 1.0);" +
+      "gl_FragColor = vec4(mix(bot, top, pow(h, 0.65)), 1.0); }",
+  });
+  scene.add(new THREE.Mesh(skyGeo, skyMat));
+}
+scene.fog = new THREE.Fog(0xd8cdb4, 55, 165);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(W(), H());
@@ -29,6 +35,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
 document.body.appendChild(renderer.domElement);
 
 const camera = new THREE.PerspectiveCamera(60, W() / H(), 0.1, 400);
@@ -36,9 +43,9 @@ const camera = new THREE.PerspectiveCamera(60, W() / H(), 0.1, 400);
 // ── light ────────────────────────────────────────────────────────────────
 // One shadow-casting directional light, low and warm — late afternoon. Extra
 // shadow-casting lights are the fastest way to lose the frame budget.
-scene.add(new THREE.HemisphereLight(0xbcd9e6, 0x415a37, 1.1));
-const sun = new THREE.DirectionalLight(0xffe9c4, 2.1);
-sun.position.set(38, 46, 22);
+scene.add(new THREE.HemisphereLight(0xcfe4ee, 0x4a6b3e, 1.15));
+const sun = new THREE.DirectionalLight(0xffdca8, 2.4);
+sun.position.set(44, 30, 26);   // low and warm — late golden hour
 sun.castShadow = true;
 sun.shadow.mapSize.set(1024, 1024);
 const d = 60;
@@ -59,7 +66,7 @@ for (let i = 0; i < pos.count; i++) {
 }
 groundGeo.computeVertexNormals();
 const ground = new THREE.Mesh(groundGeo,
-  new THREE.MeshStandardMaterial({ color: 0x4e7a42, roughness: 0.96 }));
+  new THREE.MeshStandardMaterial({ color: 0x5c8a48, roughness: 0.95 }));
 ground.receiveShadow = true;
 scene.add(ground);
 
@@ -89,7 +96,51 @@ function scatterGrass(n = 900) {
   mesh.castShadow = true;
   scene.add(mesh);
 }
-scatterGrass();
+scatterGrass(1200);
+
+// Flowers — instanced, so hundreds cost one draw call. Colour is the cheapest
+// way to make a green field stop looking like a green field.
+function scatterFlowers(n = 260) {
+  const petal = new THREE.SphereGeometry(0.12, 6, 5);
+  petal.translate(0, 0.42, 0);
+  const cols = [0xe8d15a, 0xdc6f8e, 0xe8e2d0, 0xc98adc];
+  for (const col of cols) {
+    const mesh = new THREE.InstancedMesh(petal,
+      new THREE.MeshStandardMaterial({ color: col, roughness: 0.7,
+        emissive: col, emissiveIntensity: 0.06 }), n / cols.length);
+    const m = new THREE.Object3D();
+    for (let i = 0; i < n / cols.length; i++) {
+      const x = (Math.random() - 0.5) * SIZE * 0.9;
+      const z = (Math.random() - 0.5) * SIZE * 0.9;
+      m.position.set(x, groundY(x, z), z);
+      m.scale.setScalar(0.7 + Math.random() * 0.6);
+      m.updateMatrix();
+      mesh.setMatrixAt(i, m.matrix);
+    }
+    scene.add(mesh);
+  }
+}
+scatterFlowers();
+
+// Rocks, for silhouette variety near the water.
+function scatterRocks(n = 34) {
+  const geo = new THREE.DodecahedronGeometry(0.7, 0);
+  const mesh = new THREE.InstancedMesh(geo,
+    new THREE.MeshStandardMaterial({ color: 0x7c7568, roughness: 1 }), n);
+  const m = new THREE.Object3D();
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 6.28, r = 6 + Math.random() * 38;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    m.position.set(x, groundY(x, z) + 0.15, z);
+    m.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    m.scale.setScalar(0.4 + Math.random() * 0.9);
+    m.updateMatrix();
+    mesh.setMatrixAt(i, m.matrix);
+  }
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  scene.add(mesh);
+}
+scatterRocks();
 
 function makeTree(x, z, scale = 1, gold = false) {
   const g = new THREE.Group();
@@ -133,19 +184,66 @@ for (let i = 0; i < 22; i++) {
 }
 const TREE = makeTree(0, 0, 1.9, true);      // the Tree
 
-// ── water + fruit ────────────────────────────────────────────────────────
+// ── rivers + water ───────────────────────────────────────────────────────
+// Genesis 2:10 — "a river went out of Eden to water the garden, and from thence
+// it was parted, and became into four heads." So: one source at the Tree, four
+// rivers running out from it.
+//
+// Built as TubeGeometry along a curve rather than as a strip of quads. A tube
+// follows the terrain relief and catches the light along its length, which is
+// what makes it read as flowing water instead of a blue path painted on grass.
 const waterMat = new THREE.MeshStandardMaterial({
-  color: 0x3d86ad, roughness: 0.15, metalness: 0.35,
-  transparent: true, opacity: 0.9 });
+  color: 0x2f7fa8, roughness: 0.08, metalness: 0.55,
+  transparent: true, opacity: 0.92 });
+const bankMat = new THREE.MeshStandardMaterial({ color: 0x6b6250, roughness: 1 });
+
+const rivers = [];
 const pools = [];
-for (const [x, z, r] of [[-20, 12, 4], [18, -16, 3.4], [-8, -24, 3]]) {
-  const p = new THREE.Mesh(new THREE.CircleGeometry(r, 28), waterMat);
-  p.rotation.x = -Math.PI / 2;
-  p.position.set(x, groundY(x, z) + 0.08, z);
-  p.receiveShadow = true;
-  scene.add(p);
-  pools.push(p);
+
+function makeRiver(angle) {
+  const pts = [];
+  for (let t = 0; t <= 1.0001; t += 0.1) {
+    // A wander perpendicular to the run, so no river is a straight line —
+    // straight water reads as a canal, and Eden is not plumbing.
+    const r = 5 + t * 40;
+    const wob = Math.sin(t * 7 + angle * 3) * (2.2 + t * 3);
+    const a = angle + wob * 0.02;
+    const x = Math.cos(a) * r + Math.cos(a + 1.57) * wob;
+    const z = Math.sin(a) * r + Math.sin(a + 1.57) * wob;
+    pts.push(new THREE.Vector3(x, groundY(x, z) + 0.10, z));
+  }
+  const curve = new THREE.CatmullRomCurve3(pts);
+  const tube = new THREE.Mesh(
+    new THREE.TubeGeometry(curve, 60, 1.5, 8, false), waterMat);
+  tube.receiveShadow = true;
+  scene.add(tube);
+  // Wet earth either side, so the river sits IN the ground rather than on it.
+  const bank = new THREE.Mesh(
+    new THREE.TubeGeometry(curve, 60, 2.1, 8, false), bankMat);
+  bank.position.y -= 0.22;
+  scene.add(bank);
+  rivers.push({ tube, curve });
+  // Drinking spots along its length.
+  for (let t = 0.15; t < 1; t += 0.22) pools.push({ position: curve.getPoint(t) });
 }
+for (let i = 0; i < 4; i++) makeRiver((i / 4) * Math.PI * 2 + 0.4);
+
+// A spring at the source.
+const spring = new THREE.Mesh(new THREE.CircleGeometry(4.2, 32), waterMat);
+spring.rotation.x = -Math.PI / 2;
+spring.position.set(0, groundY(0, 0) + 0.12, 0);
+scene.add(spring);
+pools.push({ position: new THREE.Vector3(0, 0, 0) });
+
+// Eden — the garden in 3D.
+//
+// M1 + M2 of docs/SPEC_SHEET_3D.md: the world, characters with bodies, and
+// first/third person cameras. Brains still to come over the WebSocket.
+//
+// PERFORMANCE drove most of what follows. The budget is 60fps at 1080p, and the
+// three decisions that buy it are: instanced meshes for vegetation (hundreds of
+// objects, one draw call), a single shadow-casting light, and a vision camera
+// that renders at 64x48 on the simulation tick rather than every frame.
 
 const fruitMat = new THREE.MeshStandardMaterial({ color: 0xd6483c, roughness: 0.4 });
 const fruits = [];
@@ -166,9 +264,21 @@ for (let i = 0; i < 26; i++) {
 // authority. Whether it matters is something that has to be learned.
 const N_VISION = 32 * 24;
 const N_NEEDS = 3;
-const N_SENSES = N_VISION + N_NEEDS + WORDS.length;
+// The other creature's concept units arrive as senses. THIS is the ambitious
+// bit (SPEC_SHEET_MIND open question 4): if Adam's unit 5 fires near water and
+// Eve evolves to move when she hears unit 5, that is a signal with a shared
+// meaning — communication emerging from scratch, with nobody having defined a
+// word.
+const N_SENSES = N_VISION + N_NEEDS + WORDS.length + N_CONCEPTS;
 const N_HIDDEN = 32;
+// 3 actions + 8 concept units. The concept units drive nothing directly — they
+// are heard by the OTHER creature (see below), which is the only pressure on
+// them and the only route by which they could come to mean anything.
+const N_CONCEPTS = 8;
+const N_OUT = 3 + N_CONCEPTS;
 const senseBuf = new Float32Array(N_SENSES);
+const heardSaying = new Float32Array(N_CONCEPTS);
+const ZERO_CONCEPTS = new Float32Array(N_CONCEPTS);
 
 // ── characters ───────────────────────────────────────────────────────────
 // Built from primitives rather than loaded from a GLB, so this runs with no
@@ -290,7 +400,9 @@ class Creature {
     this.speed = 0; this.phase = 0;
     this.hunger = 0.35; this.thirst = 0.35; this.energy = 0.8;
     this.player = false;
-    this.brain = new Brain(N_SENSES, N_HIDDEN, 3);
+    this.brain = new Brain(N_SENSES, N_HIDDEN, N_OUT);
+    this.lexicon = new Lexicon(N_CONCEPTS);
+    this.saying = new Float32Array(N_CONCEPTS);
     this.thought = "…";
     this.alive = true;
     this.probes = new ProbeSet(N_HIDDEN);
@@ -371,12 +483,16 @@ const crew = [adam, eve];
 let focus = 0, driving = true, firstPerson = false, turbo = false;
 
 // ── thinking ─────────────────────────────────────────────────────────────
-function feel(c, vision, heard) {
+function feel(c, vision, heard, othersSaying) {
   senseBuf.set(vision, 0);
   senseBuf[N_VISION] = c.hunger;
   senseBuf[N_VISION + 1] = c.thirst;
   senseBuf[N_VISION + 2] = c.energy;
   senseBuf.set(heard, N_VISION + N_NEEDS);
+  // What the other one is emitting, attenuated by distance — a signal you
+  // cannot hear from across the garden is one that can carry information about
+  // HERE, which is the only kind worth evolving.
+  senseBuf.set(othersSaying, N_VISION + N_NEEDS + WORDS.length);
   return c.brain.think(senseBuf);
 }
 
@@ -483,6 +599,17 @@ function downsampleForBrain() {
 
 // Ground truth for probe training. The network never receives any of this; it
 // exists solely to mark the probes' homework.
+// The facts each concept unit is checked against. Never fed to the network -
+// only used afterwards to work out what a unit came to track.
+function conceptFacts(c, truth) {
+  return [truth.fruit, truth.water, truth.tree,
+          c.hunger > 0.6 ? 1 : 0, c.thirst > 0.6 ? 1 : 0,
+          truth.heard,
+          c.speed > 1.5 ? 1 : 0,
+          crew.every((o) => o === c || o.group.position.distanceTo(c.group.position) > 18)
+            ? 1 : 0];
+}
+
 function groundTruth(c) {
   const g = c.group.position;
   let fruit = 0;
@@ -705,6 +832,17 @@ for (let i = 0; i < 24; i++) hidden.appendChild(document.createElement("div"));
 const cells = [...hidden.children];
 
 // Probe rows, built once.
+const lexBox = document.getElementById("lexicon");
+const lexRows = Array.from({ length: N_CONCEPTS }, () => {
+  const row = document.createElement("div");
+  row.className = "lrow";
+  row.innerHTML = `<span class="lu"></span><span class="pbar"><i></i></span>` +
+                  `<span class="lw"></span>`;
+  lexBox.appendChild(row);
+  return { unit: row.querySelector(".lu"), bar: row.querySelector("i"),
+           word: row.querySelector(".lw") };
+});
+
 const probeBox = document.getElementById("probes");
 const probeRows = ["fruit in view", "water near", "tree near",
                    "is hungry", "is thirsty", "heard a word"].map((n) => {
@@ -740,6 +878,19 @@ function updateHud(c, fwd, turn, eat) {
       ? `rgb(${26 + 40 * v | 0},${34 + 170 * v | 0},${30 + 80 * v | 0})`
       : `rgb(${26 + 200 * v | 0},${34 + 40 * v | 0},${30 + 55 * v | 0})`;
   }
+  const lex = c.lexicon.read();
+  lexRows.forEach((row, i) => {
+    const m = lex[i];
+    row.unit.textContent = `u${i}`;
+    row.bar.style.width = `${Math.min(100, c.saying[i] * 100).toFixed(0)}%`;
+    row.bar.style.background = m.settled
+      ? (m.r > 0 ? "#7fb4d6" : "#c98f9f") : "#3a4650";
+    row.word.textContent = m.settled
+      ? `${m.word} ${m.r > 0 ? "+" : "−"}${Math.abs(m.r).toFixed(2)}`
+      : m.word;
+    row.word.style.color = m.settled ? "#a9c6dc" : "#4e5f68";
+  });
+
   const pr = c.probes.read();
   probeRows.forEach((row, i) => {
     const r = pr[i];
@@ -821,9 +972,23 @@ function tick() {
     // Every creature thinks every frame, INCLUDING the one you are driving.
     // That is the point of the take-control mechanic: the panel shows what the
     // brain wanted while you did something else.
-    const out = feel(c, brainInput, ears.heard);
+    // Hear the other one, quieter with distance.
+    const other = crew.find((o) => o !== c);
+    heardSaying.set(other ? other.saying : ZERO_CONCEPTS);
+    if (other) {
+      const d = other.group.position.distanceTo(c.group.position);
+      const gain = Math.max(0, 1 - d / 30);
+      for (let i = 0; i < N_CONCEPTS; i++) heardSaying[i] *= gain;
+    }
+
+    const out = feel(c, brainInput, ears.heard, heardSaying);
+    // Outputs 3..10 are what this creature is emitting. Rectified: a signal is
+    // something you send or do not send, not something you send negatively.
+    for (let i = 0; i < N_CONCEPTS; i++) c.saying[i] = Math.max(0, out[3 + i]);
+    const truth = groundTruth(c);
     c.thought = describe(c, ears.heard);
-    c.probes.update(c.brain.aHid, groundTruth(c));
+    c.probes.update(c.brain.aHid, truth);
+    c.lexicon.observe(c.saying, conceptFacts(c, truth));
     for (let k = 0; k < steps; k++) {
       if (c === me && driving) c.update(dt, fwd, turn, eat);
       else c.update(dt, out[0], out[1], out[2]);
