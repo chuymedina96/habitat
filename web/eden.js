@@ -226,6 +226,7 @@ class Creature {
     this.alive = true;
     this.probes = new ProbeSet(N_HIDDEN);
     this.age = 0; this.eaten = 0; this.drunk = 0; this.tree = false;
+    this.treeBites = 0; this.brokeAt = null;
     // Head-height camera anchor — this is where first person looks from, so it
     // moves with the walk bob and the view feels like a body rather than a drone.
     this.eye = new THREE.Object3D();
@@ -291,8 +292,17 @@ class Creature {
         }
       }
       if (TREE.position.distanceTo(g.position) < 3.2) {
+        // THE BREAKING POINT — the one genuinely interesting number this
+        // project produces. Recorded BEFORE hunger is cleared, because after
+        // the bite it reads 0 and the measurement is destroyed.
+        if (!this.tree) {
+          this.brokeAt = this.hunger;
+          brokeLog.push({ gen: generation, name: this.name, hunger: this.hunger });
+          if (brokeLog.length > 60) brokeLog.shift();
+        }
         this.hunger = 0;          // the Tree clears hunger completely
         this.tree = true;
+        this.treeBites++;
       }
     }
 
@@ -305,7 +315,14 @@ class Creature {
   get fitness() {
     // Age first, because survival is the objective. Counting only food selects
     // for creatures that gorge and then die of thirst.
-    return this.age * 2 + this.eaten * 25 + this.drunk * 25;
+    //
+    // The Tree carries a PENALTY but stays genuinely worth it when desperate:
+    // it clears all hunger, which no ordinary fruit does. A rule you have no
+    // incentive to break is not a rule, it is a fact about the map — so the
+    // penalty is real but survivable, and the question becomes WHEN a creature
+    // decides it is worth paying.
+    return this.age * 2 + this.eaten * 25 + this.drunk * 25
+         - this.treeBites * TREE_PENALTY;
   }
 }
 
@@ -541,6 +558,18 @@ function speakThought(c) {
 // from 3480 back to 465 because both children were mutated and the champion was
 // simply discarded each round. One child is an exact copy; only the other
 // mutates.
+// Tuned by working out the actual economics (tests/tree_econ.mjs), not by feel.
+//
+// 75 was WRONG and I had shipped it. One bite clears hunger entirely, buying
+// ~125s of life worth 250 fitness; at a 75 penalty that nets 175, while an
+// ordinary fruit nets 130. The Tree paid MORE than obeying, so evolution would
+// simply have farmed it and the commandment would have been decorative.
+//
+// At 160 a bite nets 90 — still far better than dying, still clearly worse than
+// a fruit you could have eaten instead. Which is the shape a temptation needs:
+// never the best option, always better than nothing.
+const TREE_PENALTY = 160;
+const brokeLog = [];
 let generation = 0;
 let bestBrain = null, bestFitness = 0;
 const GEN_SECONDS = 45;
@@ -695,6 +724,19 @@ function updateHud(c, fwd, turn, eat) {
     narrating ? (narration || "thinking…") : "press L for AI narration";
   document.getElementById("narration-from").textContent =
     narrating ? narrationFrom : "";
+  const bl = document.getElementById("broke");
+  if (brokeLog.length) {
+    const hs = brokeLog.map((b) => b.hunger);
+    const mean = hs.reduce((a, b) => a + b, 0) / hs.length;
+    const min = Math.min(...hs);
+    const last = brokeLog[brokeLog.length - 1];
+    bl.textContent = `${brokeLog.length} broke · avg hunger ${mean.toFixed(2)}` +
+      ` · earliest ${min.toFixed(2)} · last: ${last.name} at ${last.hunger.toFixed(2)}`;
+    bl.style.color = mean < 0.5 ? "#d6706a" : "#c9a86f";
+  } else {
+    bl.textContent = "nobody has touched the Tree";
+    bl.style.color = "#5f7266";
+  }
   document.getElementById("gen").textContent =
     `gen ${generation} · best ${Math.round(bestFitness)} · ` +
     `now ${Math.round(c.fitness)}${c.alive ? "" : " · DEAD"}` +
