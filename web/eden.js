@@ -269,13 +269,18 @@ const N_NEEDS = 3;
 // Eve evolves to move when she hears unit 5, that is a signal with a shared
 // meaning — communication emerging from scratch, with nobody having defined a
 // word.
-const N_SENSES = N_VISION + N_NEEDS + WORDS.length + N_CONCEPTS;
-const N_HIDDEN = 32;
+// Declared BEFORE N_SENSES, which uses it. `const` is not hoisted the way `var`
+// is — reading one before its declaration line throws "cannot access before
+// initialization" and takes the whole module with it. That is what was blanking
+// the page.
+//
 // 3 actions + 8 concept units. The concept units drive nothing directly — they
 // are heard by the OTHER creature (see below), which is the only pressure on
 // them and the only route by which they could come to mean anything.
 const N_CONCEPTS = 8;
 const N_OUT = 3 + N_CONCEPTS;
+const N_SENSES = N_VISION + N_NEEDS + WORDS.length + N_CONCEPTS;
+const N_HIDDEN = 32;
 const senseBuf = new Float32Array(N_SENSES);
 const heardSaying = new Float32Array(N_CONCEPTS);
 const ZERO_CONCEPTS = new Float32Array(N_CONCEPTS);

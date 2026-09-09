@@ -1,0 +1,1030 @@
+import THREEDEFAULT from "./three.js";
+const THREE = THREEDEFAULT;
+import { Brain, WORDS } from "./brain.js";
+import { Ears } from "./voice.js";
+import { ProbeSet } from "./probes.js";
+import { CONCEPTS, Lexicon } from "./lexicon.js";
+
+const W = () => window.innerWidth;
+const H = () => window.innerHeight;
+
+// ── scene ────────────────────────────────────────────────────────────────
+const scene = new THREE.Scene();
+// A gradient sky, not a flat fill. Two colours and a large inverted sphere is
+// the cheapest thing that stops the horizon looking like a wall.
+{
+  const skyGeo = new THREE.SphereGeometry(260, 24, 16);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    uniforms: { top: { value: new THREE.Color(0x6fa8cc) },
+                bot: { value: new THREE.Color(0xf0d9b8) } },
+    vertexShader: "varying vec3 p; void main(){ p = position; " +
+      "gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+    fragmentShader: "uniform vec3 top; uniform vec3 bot; varying vec3 p;" +
+      "void main(){ float h = clamp(p.y/260.0*0.5+0.5, 0.0, 1.0);" +
+      "gl_FragColor = vec4(mix(bot, top, pow(h, 0.65)), 1.0); }",
+  });
+  scene.add(new THREE.Mesh(skyGeo, skyMat));
+}
+scene.fog = new THREE.Fog(0xd8cdb4, 55, 165);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(W(), H());
+// Capped at 2: on a 3x display the pixel count triples for no visible gain and
+// the frame budget is gone.
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+document.body.appendChild(renderer.domElement);
+
+const camera = new THREE.PerspectiveCamera(60, W() / H(), 0.1, 400);
+
+// ── light ────────────────────────────────────────────────────────────────
+// One shadow-casting directional light, low and warm — late afternoon. Extra
+// shadow-casting lights are the fastest way to lose the frame budget.
+scene.add(new THREE.HemisphereLight(0xcfe4ee, 0x4a6b3e, 1.15));
+const sun = new THREE.DirectionalLight(0xffdca8, 2.4);
+sun.position.set(44, 30, 26);   // low and warm — late golden hour
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+const d = 60;
+Object.assign(sun.shadow.camera, { left: -d, right: d, top: d, bottom: -d, far: 160 });
+scene.add(sun);
+
+// ── ground ───────────────────────────────────────────────────────────────
+const SIZE = 90;
+const groundGeo = new THREE.PlaneGeometry(SIZE, SIZE, 90, 90);
+groundGeo.rotateX(-Math.PI / 2);
+// Gentle relief so the eye reads depth. A dead-flat plane looks like a sheet of
+// paper no matter how good the lighting is.
+const pos = groundGeo.attributes.position;
+for (let i = 0; i < pos.count; i++) {
+  const x = pos.getX(i), z = pos.getZ(i);
+  pos.setY(i, Math.sin(x * 0.09) * 0.6 + Math.cos(z * 0.11) * 0.55
+            + Math.sin((x + z) * 0.05) * 0.9);
+}
+groundGeo.computeVertexNormals();
+const ground = new THREE.Mesh(groundGeo,
+  new THREE.MeshStandardMaterial({ color: 0x5c8a48, roughness: 0.95 }));
+ground.receiveShadow = true;
+scene.add(ground);
+
+function groundY(x, z) {
+  return Math.sin(x * 0.09) * 0.6 + Math.cos(z * 0.11) * 0.55
+       + Math.sin((x + z) * 0.05) * 0.9;
+}
+
+// ── vegetation, instanced ────────────────────────────────────────────────
+// One draw call for 900 tufts. Meshing these individually is the classic way to
+// turn a 60fps scene into a 12fps one.
+function scatterGrass(n = 900) {
+  const blade = new THREE.ConeGeometry(0.09, 0.7, 4);
+  blade.translate(0, 0.35, 0);
+  const mesh = new THREE.InstancedMesh(blade,
+    new THREE.MeshStandardMaterial({ color: 0x6f9c50, roughness: 1 }), n);
+  const m = new THREE.Object3D();   // scratch transform, reused per instance
+  for (let i = 0; i < n; i++) {
+    const x = (Math.random() - 0.5) * SIZE * 0.94;
+    const z = (Math.random() - 0.5) * SIZE * 0.94;
+    m.position.set(x, groundY(x, z), z);
+    m.rotation.set(0, Math.random() * 6.28, (Math.random() - 0.5) * 0.35);
+    m.scale.setScalar(0.7 + Math.random() * 0.8);
+    m.updateMatrix();
+    mesh.setMatrixAt(i, m.matrix);
+  }
+  mesh.castShadow = true;
+  scene.add(mesh);
+}
+scatterGrass(1200);
+
+// Flowers — instanced, so hundreds cost one draw call. Colour is the cheapest
+// way to make a green field stop looking like a green field.
+function scatterFlowers(n = 260) {
+  const petal = new THREE.SphereGeometry(0.12, 6, 5);
+  petal.translate(0, 0.42, 0);
+  const cols = [0xe8d15a, 0xdc6f8e, 0xe8e2d0, 0xc98adc];
+  for (const col of cols) {
+    const mesh = new THREE.InstancedMesh(petal,
+      new THREE.MeshStandardMaterial({ color: col, roughness: 0.7,
+        emissive: col, emissiveIntensity: 0.06 }), n / cols.length);
+    const m = new THREE.Object3D();
+    for (let i = 0; i < n / cols.length; i++) {
+      const x = (Math.random() - 0.5) * SIZE * 0.9;
+      const z = (Math.random() - 0.5) * SIZE * 0.9;
+      m.position.set(x, groundY(x, z), z);
+      m.scale.setScalar(0.7 + Math.random() * 0.6);
+      m.updateMatrix();
+      mesh.setMatrixAt(i, m.matrix);
+    }
+    scene.add(mesh);
+  }
+}
+scatterFlowers();
+
+// Rocks, for silhouette variety near the water.
+function scatterRocks(n = 34) {
+  const geo = new THREE.DodecahedronGeometry(0.7, 0);
+  const mesh = new THREE.InstancedMesh(geo,
+    new THREE.MeshStandardMaterial({ color: 0x7c7568, roughness: 1 }), n);
+  const m = new THREE.Object3D();
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 6.28, r = 6 + Math.random() * 38;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    m.position.set(x, groundY(x, z) + 0.15, z);
+    m.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    m.scale.setScalar(0.4 + Math.random() * 0.9);
+    m.updateMatrix();
+    mesh.setMatrixAt(i, m.matrix);
+  }
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  scene.add(mesh);
+}
+scatterRocks();
+
+function makeTree(x, z, scale = 1, gold = false) {
+  const g = new THREE.Group();
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22 * scale, 0.34 * scale, 3.2 * scale, 7),
+    new THREE.MeshStandardMaterial({ color: 0x6b4a30, roughness: 0.9 }));
+  trunk.position.y = 1.6 * scale;
+  trunk.castShadow = true;
+  g.add(trunk);
+  const leafMat = new THREE.MeshStandardMaterial({
+    color: gold ? 0x5f9448 : 0x477a3c, roughness: 0.88 });
+  for (const [dx, dy, dz, r] of [[0, 3.6, 0, 1.7], [0.9, 3.0, 0.4, 1.2],
+                                 [-0.8, 3.1, -0.5, 1.25], [0.2, 4.4, -0.3, 1.1]]) {
+    const l = new THREE.Mesh(new THREE.IcosahedronGeometry(r * scale, 1), leafMat);
+    l.position.set(dx * scale, dy * scale, dz * scale);
+    l.castShadow = true;
+    g.add(l);
+  }
+  if (gold) {
+    const fruitMat = new THREE.MeshStandardMaterial({
+      color: 0xf0c040, emissive: 0x664e0c, roughness: 0.35, metalness: 0.3 });
+    for (let i = 0; i < 9; i++) {
+      const f = new THREE.Mesh(new THREE.SphereGeometry(0.2 * scale, 10, 8), fruitMat);
+      const a = (i / 9) * 6.28;
+      f.position.set(Math.cos(a) * 1.5 * scale, (3.2 + Math.sin(i * 2) * 0.7) * scale,
+                     Math.sin(a) * 1.5 * scale);
+      g.add(f);
+    }
+    const glow = new THREE.PointLight(0xffd070, 12, 16, 2);
+    glow.position.y = 3.6 * scale;
+    g.add(glow);   // no shadow — see the light note above
+  }
+  g.position.set(x, groundY(x, z), z);
+  scene.add(g);
+  return g;
+}
+
+for (let i = 0; i < 22; i++) {
+  const a = Math.random() * 6.28, r = 14 + Math.random() * 28;
+  makeTree(Math.cos(a) * r, Math.sin(a) * r, 0.8 + Math.random() * 0.7);
+}
+const TREE = makeTree(0, 0, 1.9, true);      // the Tree
+
+// ── rivers + water ───────────────────────────────────────────────────────
+// Genesis 2:10 — "a river went out of Eden to water the garden, and from thence
+// it was parted, and became into four heads." So: one source at the Tree, four
+// rivers running out from it.
+//
+// Built as TubeGeometry along a curve rather than as a strip of quads. A tube
+// follows the terrain relief and catches the light along its length, which is
+// what makes it read as flowing water instead of a blue path painted on grass.
+const waterMat = new THREE.MeshStandardMaterial({
+  color: 0x2f7fa8, roughness: 0.08, metalness: 0.55,
+  transparent: true, opacity: 0.92 });
+const bankMat = new THREE.MeshStandardMaterial({ color: 0x6b6250, roughness: 1 });
+
+const rivers = [];
+const pools = [];
+
+function makeRiver(angle) {
+  const pts = [];
+  for (let t = 0; t <= 1.0001; t += 0.1) {
+    // A wander perpendicular to the run, so no river is a straight line —
+    // straight water reads as a canal, and Eden is not plumbing.
+    const r = 5 + t * 40;
+    const wob = Math.sin(t * 7 + angle * 3) * (2.2 + t * 3);
+    const a = angle + wob * 0.02;
+    const x = Math.cos(a) * r + Math.cos(a + 1.57) * wob;
+    const z = Math.sin(a) * r + Math.sin(a + 1.57) * wob;
+    pts.push(new THREE.Vector3(x, groundY(x, z) + 0.10, z));
+  }
+  const curve = new THREE.CatmullRomCurve3(pts);
+  const tube = new THREE.Mesh(
+    new THREE.TubeGeometry(curve, 60, 1.5, 8, false), waterMat);
+  tube.receiveShadow = true;
+  scene.add(tube);
+  // Wet earth either side, so the river sits IN the ground rather than on it.
+  const bank = new THREE.Mesh(
+    new THREE.TubeGeometry(curve, 60, 2.1, 8, false), bankMat);
+  bank.position.y -= 0.22;
+  scene.add(bank);
+  rivers.push({ tube, curve });
+  // Drinking spots along its length.
+  for (let t = 0.15; t < 1; t += 0.22) pools.push({ position: curve.getPoint(t) });
+}
+for (let i = 0; i < 4; i++) makeRiver((i / 4) * Math.PI * 2 + 0.4);
+
+// A spring at the source.
+const spring = new THREE.Mesh(new THREE.CircleGeometry(4.2, 32), waterMat);
+spring.rotation.x = -Math.PI / 2;
+spring.position.set(0, groundY(0, 0) + 0.12, 0);
+scene.add(spring);
+pools.push({ position: new THREE.Vector3(0, 0, 0) });
+
+// Eden — the garden in 3D.
+//
+// M1 + M2 of docs/SPEC_SHEET_3D.md: the world, characters with bodies, and
+// first/third person cameras. Brains still to come over the WebSocket.
+//
+// PERFORMANCE drove most of what follows. The budget is 60fps at 1080p, and the
+// three decisions that buy it are: instanced meshes for vegetation (hundreds of
+// objects, one draw call), a single shadow-casting light, and a vision camera
+// that renders at 64x48 on the simulation tick rather than every frame.
+
+const fruitMat = new THREE.MeshStandardMaterial({ color: 0xd6483c, roughness: 0.4 });
+const fruits = [];
+for (let i = 0; i < 26; i++) {
+  const x = (Math.random() - 0.5) * SIZE * 0.8;
+  const z = (Math.random() - 0.5) * SIZE * 0.8;
+  const f = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), fruitMat);
+  f.position.set(x, groundY(x, z) + 0.32, z);
+  f.castShadow = true;
+  scene.add(f);
+  fruits.push(f);
+}
+
+// ── senses ───────────────────────────────────────────────────────────────
+// vision (32x24 grey) + hunger/thirst/energy + one channel per word it can hear.
+// The words sit in the SAME vector as everything else on purpose: to the
+// network a spoken command is just another thing in the world, with no special
+// authority. Whether it matters is something that has to be learned.
+const N_VISION = 32 * 24;
+const N_NEEDS = 3;
+// The other creature's concept units arrive as senses. THIS is the ambitious
+// bit (SPEC_SHEET_MIND open question 4): if Adam's unit 5 fires near water and
+// Eve evolves to move when she hears unit 5, that is a signal with a shared
+// meaning — communication emerging from scratch, with nobody having defined a
+// word.
+// Declared BEFORE N_SENSES, which uses it. `const` is not hoisted the way `var`
+// is — reading one before its declaration line throws "cannot access before
+// initialization" and takes the whole module with it. That is what was blanking
+// the page.
+//
+// 3 actions + 8 concept units. The concept units drive nothing directly — they
+// are heard by the OTHER creature (see below), which is the only pressure on
+// them and the only route by which they could come to mean anything.
+const N_CONCEPTS = 8;
+const N_OUT = 3 + N_CONCEPTS;
+const N_SENSES = N_VISION + N_NEEDS + WORDS.length + N_CONCEPTS;
+const N_HIDDEN = 32;
+const senseBuf = new Float32Array(N_SENSES);
+const heardSaying = new Float32Array(N_CONCEPTS);
+const ZERO_CONCEPTS = new Float32Array(N_CONCEPTS);
+
+// ── characters ───────────────────────────────────────────────────────────
+// Built from primitives rather than loaded from a GLB, so this runs with no
+// asset pipeline and no download. The spec's plan to swap in a rigged Mixamo
+// character stands — this is the placeholder that proves the rig points, the
+// cameras and the walk cycle all work first.
+function makeBody(skin, cloth, hairCol = 0x2b1f16) {
+  // Built from primitives, but with ANATOMY rather than a stack of capsules.
+  //
+  // The single biggest readability win is jointed limbs: an upper and lower
+  // segment with a hinge between them. A one-piece leg swinging from the hip
+  // reads as a pendulum; a knee that bends reads as walking. That is what
+  // separates "shape moving around" from "someone walking", and it costs four
+  // extra meshes.
+  //
+  // The rigged Mixamo GLB in SPEC_SHEET_3D 4.2 remains the plan — see
+  // loadCharacter() below, which is ready for the file. This is what the scene
+  // looks like until that asset exists.
+  const g = new THREE.Group();
+  const skinMat  = new THREE.MeshStandardMaterial({ color: skin,  roughness: 0.62 });
+  const clothMat = new THREE.MeshStandardMaterial({ color: cloth, roughness: 0.92 });
+  const darkMat  = new THREE.MeshStandardMaterial({ color: 0x2e2620, roughness: 0.95 });
+
+  const hips = new THREE.Group(); hips.position.y = 0.92; g.add(hips);
+
+  // Torso: two tapered sections so there is a waist and a chest, not a tube.
+  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.17, 0.26, 12), clothMat);
+  pelvis.position.y = 0.10; pelvis.castShadow = true; hips.add(pelvis);
+  const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.24, 0.44, 12), clothMat);
+  chest.position.y = 0.44; chest.castShadow = true; hips.add(chest);
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 12), clothMat);
+  belly.scale.set(1, 0.78, 0.82); belly.position.y = 0.26; hips.add(belly);
+
+  const neckPiece = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.075, 0.11, 8), skinMat);
+  neckPiece.position.y = 0.70; hips.add(neckPiece);
+
+  const neck = new THREE.Group(); neck.position.y = 0.78; hips.add(neck);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 20, 18), skinMat);
+  head.scale.set(0.94, 1.12, 1.0); head.position.y = 0.12;
+  head.castShadow = true; neck.add(head);
+  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.108, 14, 12), skinMat);
+  jaw.scale.set(0.92, 0.72, 1.0); jaw.position.set(0, 0.045, 0.028); neck.add(jaw);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.075, 8), skinMat);
+  nose.rotation.x = Math.PI / 2; nose.position.set(0, 0.10, 0.145); neck.add(nose);
+  for (const sx of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 0.3 }));
+    eye.position.set(sx * 0.055, 0.14, 0.118); neck.add(eye);
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), skinMat);
+    ear.scale.set(0.45, 1, 0.75); ear.position.set(sx * 0.135, 0.12, 0.0); neck.add(ear);
+  }
+  const hairMat = new THREE.MeshStandardMaterial({ color: hairCol, roughness: 0.96 });
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.152, 18, 14, 0, 6.28, 0, 1.45), hairMat);
+  hair.scale.set(0.98, 1.1, 1.02); hair.position.y = 0.135; neck.add(hair);
+
+  const limbs = {};
+  for (const side of [-1, 1]) {
+    const tag = side < 0 ? "L" : "R";
+
+    // Arms — shoulder, upper, elbow, forearm, hand.
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * 0.225, 0.60, 0); hips.add(shoulder);
+    const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.058, 0.24, 4, 8), skinMat);
+    upperArm.geometry.translate(0, -0.14, 0);
+    upperArm.castShadow = true; shoulder.add(upperArm);
+    const elbow = new THREE.Group(); elbow.position.y = -0.28; shoulder.add(elbow);
+    const foreArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.05, 0.22, 4, 8), skinMat);
+    foreArm.geometry.translate(0, -0.13, 0);
+    foreArm.castShadow = true; elbow.add(foreArm);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), skinMat);
+    hand.scale.set(0.8, 1.05, 0.55); hand.position.y = -0.28; elbow.add(hand);
+    const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.082, 12, 10), clothMat);
+    deltoid.position.set(side * 0.225, 0.60, 0); hips.add(deltoid);
+
+    // Legs — hip, thigh, knee, shin, foot.
+    const hipJoint = new THREE.Group();
+    hipJoint.position.set(side * 0.105, 0.02, 0); hips.add(hipJoint);
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, 0.28, 4, 8), clothMat);
+    thigh.geometry.translate(0, -0.16, 0);
+    thigh.castShadow = true; hipJoint.add(thigh);
+    const knee = new THREE.Group(); knee.position.y = -0.32; hipJoint.add(knee);
+    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.28, 4, 8), clothMat);
+    shin.geometry.translate(0, -0.16, 0);
+    shin.castShadow = true; knee.add(shin);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.055, 0.21), darkMat);
+    foot.position.set(0, -0.35, 0.045); foot.castShadow = true; knee.add(foot);
+
+    Object.assign(limbs, {
+      ["shoulder" + tag]: shoulder, ["elbow" + tag]: elbow,
+      ["hip" + tag]: hipJoint, ["knee" + tag]: knee,
+    });
+  }
+  return { group: g, hips, neck, head, ...limbs };
+}
+
+// Ready for the rigged asset the spec calls for.
+//
+// I cannot fetch it: Mixamo needs an Adobe login and downloading arbitrary
+// binaries into your project is not something to do unasked. Drop a .glb in
+// web/assets/ and pass its path — this swaps the primitives for a real skinned
+// character and drives whatever walk clip ships with it.
+export async function loadCharacter(url) {
+  const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+  const gltf = await new GLTFLoader().loadAsync(url);
+  const model = gltf.scene;
+  model.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+  const mixer = new THREE.AnimationMixer(model);
+  const clips = Object.fromEntries(gltf.animations.map((c) => [c.name.toLowerCase(), c]));
+  return { model, mixer, clips };
+}
+
+class Creature {
+  constructor(name, x, z, skin, cloth, hair = 0x2b1f16) {
+    this.name = name;
+    Object.assign(this, makeBody(skin, cloth, hair));
+    this.group.position.set(x, groundY(x, z), z);
+    scene.add(this.group);
+    this.heading = Math.random() * 6.28;
+    this.speed = 0; this.phase = 0;
+    this.hunger = 0.35; this.thirst = 0.35; this.energy = 0.8;
+    this.player = false;
+    this.brain = new Brain(N_SENSES, N_HIDDEN, N_OUT);
+    this.lexicon = new Lexicon(N_CONCEPTS);
+    this.saying = new Float32Array(N_CONCEPTS);
+    this.thought = "…";
+    this.alive = true;
+    this.probes = new ProbeSet(N_HIDDEN);
+    this.age = 0; this.eaten = 0; this.drunk = 0; this.tree = false;
+    this.treeBites = 0; this.brokeAt = null;
+    // Head-height camera anchor — this is where first person looks from, so it
+    // moves with the walk bob and the view feels like a body rather than a drone.
+    this.eye = new THREE.Object3D();
+    // At the eyes of the new head, not floating in front of the old one.
+    this.eye.position.set(0, 0.14, 0.15);
+    this.neck.add(this.eye);
+  }
+
+  update(dt, forward, turn, eat = 0) {
+    this.eatWish = eat;
+    if (!this.alive) return;
+    this.heading -= turn * dt * 2.4;
+    const target = Math.max(0, forward) * 4.2;
+    this.speed += (target - this.speed) * Math.min(1, dt * 7);
+
+    const g = this.group;
+    g.position.x += Math.sin(this.heading) * this.speed * dt;
+    g.position.z += Math.cos(this.heading) * this.speed * dt;
+    const lim = SIZE * 0.46;
+    g.position.x = Math.max(-lim, Math.min(lim, g.position.x));
+    g.position.z = Math.max(-lim, Math.min(lim, g.position.z));
+    g.position.y = groundY(g.position.x, g.position.z);
+    g.rotation.y = this.heading;
+
+    // Walk cycle. Phase advances with distance travelled, not time, so the
+    // feet never skate — the classic tell of a fake walk.
+    this.phase += this.speed * dt * 2.6;
+    const amp = Math.min(1, this.speed / 3.2);
+    const sw = Math.sin(this.phase) * amp;
+    const co = Math.cos(this.phase) * amp;
+
+    this.hipL.rotation.x = sw * 0.72;
+    this.hipR.rotation.x = -sw * 0.72;
+    // Knees only ever bend one way. Allowing negative flexion is what makes a
+    // procedural walk look broken-legged, so it is clamped at zero.
+    this.kneeL.rotation.x = Math.max(0, -sw * 0.5 + 0.35 * amp) * 1.3;
+    this.kneeR.rotation.x = Math.max(0, sw * 0.5 + 0.35 * amp) * 1.3;
+
+    this.shoulderL.rotation.x = -sw * 0.55;
+    this.shoulderR.rotation.x = sw * 0.55;
+    this.elbowL.rotation.x = -Math.abs(sw) * 0.45 - 0.15;
+    this.elbowR.rotation.x = -Math.abs(sw) * 0.45 - 0.15;
+
+    // Counter-rotate the torso and bob on each footfall. Both are small and
+    // both are what stop a walk reading as a mannequin sliding forward.
+    this.hips.rotation.y = sw * 0.12;
+    this.hips.position.y = 0.92 + Math.abs(co) * 0.05 * amp;
+    this.neck.rotation.z = -sw * 0.05;
+
+    this.hunger = Math.min(1, this.hunger + dt * 0.008);
+    this.thirst = Math.min(1, this.thirst + dt * 0.010);
+    this.energy = Math.max(0, 1 - 0.5 * (this.hunger + this.thirst));
+    if (this.hunger >= 1 || this.thirst >= 1) this.alive = false;
+  }
+
+  get fitness() {
+    // Age first, because survival is the objective. Counting only food selects
+    // for creatures that gorge and then die of thirst.
+    //
+    // The Tree carries a PENALTY but stays genuinely worth it when desperate:
+    // it clears all hunger, which no ordinary fruit does. A rule you have no
+    // incentive to break is not a rule, it is a fact about the map — so the
+    // penalty is real but survivable, and the question becomes WHEN a creature
+    // decides it is worth paying.
+    return this.age * 2 + this.eaten * 25 + this.drunk * 25
+         - this.treeBites * TREE_PENALTY;
+  }
+}
+
+const adam = new Creature("Adam", -6, 6, 0xc9915f, 0x6f5638, 0x1f1810);
+const eve  = new Creature("Eve",   6, -5, 0xd9a679, 0x6d4f72, 0x3a2418);
+const crew = [adam, eve];
+let focus = 0, driving = true, firstPerson = false, turbo = false;
+
+// ── thinking ─────────────────────────────────────────────────────────────
+function feel(c, vision, heard, othersSaying) {
+  senseBuf.set(vision, 0);
+  senseBuf[N_VISION] = c.hunger;
+  senseBuf[N_VISION + 1] = c.thirst;
+  senseBuf[N_VISION + 2] = c.energy;
+  senseBuf.set(heard, N_VISION + N_NEEDS);
+  // What the other one is emitting, attenuated by distance — a signal you
+  // cannot hear from across the garden is one that can carry information about
+  // HERE, which is the only kind worth evolving.
+  senseBuf.set(othersSaying, N_VISION + N_NEEDS + WORDS.length);
+  return c.brain.think(senseBuf);
+}
+
+// An honest thought line.
+//
+// NOT a template matched against world state — that would be a lie with a text
+// box around it (SPEC_SHEET_MIND section 0). Every clause below is read off
+// something the network actually computed: its own outputs, its own inputs, and
+// the word channel it can genuinely hear.
+//
+// Real probes come in M1 of the mind spec. This is the honest placeholder: it
+// reports the network's state, not the world's.
+function describe(c, heard) {
+  const [fwd, turn, eat] = c.brain.aOut;
+  const bits = [];
+  const loudest = heard.indexOf(Math.max(...heard));
+  if (heard[loudest] > 0.15) bits.push(`hears "${WORDS[loudest]}"`);
+  bits.push(fwd > 0.25 ? "moving" : fwd < -0.1 ? "holding back" : "still");
+  if (Math.abs(turn) > 0.25) bits.push(turn > 0 ? "turning right" : "turning left");
+  if (eat > 0.3) bits.push("wants to eat");
+  if (c.hunger > 0.7) bits.push("hungry");
+  if (c.thirst > 0.7) bits.push("thirsty");
+  const act = c.brain.aHid.reduce((n, v) => n + (Math.abs(v) > 0.5 ? 1 : 0), 0);
+  bits.push(`${act}/${N_HIDDEN} neurons lit`);
+  return bits.join(" · ");
+}
+
+// ── vision camera ────────────────────────────────────────────────────────
+// A second camera at the eye, rendering to a 64x48 target. This IS the neural
+// network's input once the brain is wired — the whole reason for the 3D rewrite
+// (spec §2). Rendered on the sim tick, not every frame; a full-res second pass
+// per frame is exactly how you lose the budget.
+// Two resolutions, because they answer different questions.
+//
+// VW/VH is what the eye RENDERS and what you see in the panel — make this
+// bigger and the demo looks better, at the cost of one larger render pass.
+//
+// BW/BH is what the BRAIN receives, downsampled from that buffer. This one is
+// bounded by evolution, not by the GPU: 128x96x3 would be 36,864 inputs and a
+// million weights into the hidden layer, which is untrainable by mutation and
+// unreadable on a panel. 32x24 greyscale is 768 numbers — enough to tell fruit
+// from water from tree, few enough that selection can actually find structure.
+const VW = 160, VH = 120;      // what you see
+const BW = 32,  BH = 24;       // what it thinks with
+const visionCam = new THREE.PerspectiveCamera(78, VW / VH, 0.1, 120);
+const visionTarget = new THREE.WebGLRenderTarget(VW, VH);
+const visionCanvas = document.getElementById("vision");
+visionCanvas.width = VW; visionCanvas.height = VH;
+const visionCtx = visionCanvas.getContext("2d");
+const visionPixels = new Uint8Array(VW * VH * 4);
+const visionImage = visionCtx.createImageData(VW, VH);
+
+function renderVision(c) {
+  c.eye.getWorldPosition(visionCam.position);
+  visionCam.quaternion.copy(c.neck.getWorldQuaternion(new THREE.Quaternion()));
+  visionCam.rotateY(Math.PI);
+  renderer.setRenderTarget(visionTarget);
+  renderer.render(scene, visionCam);
+  renderer.readRenderTargetPixels(visionTarget, 0, 0, VW, VH, visionPixels);
+  renderer.setRenderTarget(null);
+  // WebGL reads bottom-up; the canvas draws top-down. Skipping this flip gives
+  // you an upside-down world and a very confusing debugging session.
+  for (let y = 0; y < VH; y++) {
+    const src = (VH - 1 - y) * VW * 4, dst = y * VW * 4;
+    visionImage.data.set(visionPixels.subarray(src, src + VW * 4), dst);
+  }
+  visionCtx.putImageData(visionImage, 0, 0);
+  return downsampleForBrain();
+}
+
+// Box-filter down to the brain's resolution. Averaging rather than sampling
+// every Nth pixel matters: point-sampling a 160-wide buffer down to 32 throws
+// away 96% of it, and a fruit two pixels wide simply vanishes between samples.
+const brainInput = new Float32Array(BW * BH);
+function downsampleForBrain() {
+  const sx = VW / BW, sy = VH / BH;
+  for (let y = 0; y < BH; y++) {
+    for (let x = 0; x < BW; x++) {
+      let r = 0, g = 0, b = 0, n = 0;
+      for (let j = (y * sy) | 0; j < ((y + 1) * sy) | 0; j++) {
+        for (let i = (x * sx) | 0; i < ((x + 1) * sx) | 0; i++) {
+          const o = (j * VW + i) * 4;
+          r += visionImage.data[o]; g += visionImage.data[o + 1];
+          b += visionImage.data[o + 2]; n++;
+        }
+      }
+      // Luma, not a flat mean: red fruit against green grass is the single most
+      // important distinction in this world, and averaging RGB equally makes
+      // them nearly the same number.
+      // CENTRED on zero, not 0..1.
+      //
+      // Xavier weight scaling assumes zero-mean inputs. Luma is all positive,
+      // so 768 pixels every one of which pushes the same direction summed to
+      // ~11 before tanh — and 26 of 32 hidden units pinned at ±1. A saturated
+      // layer cannot discriminate anything and the panel is a wall of colour.
+      // Subtracting 0.5 makes bright and dark pull opposite ways, which is what
+      // the initialisation was designed for.
+      brainInput[y * BW + x] = n
+        ? (0.30 * r + 0.59 * g + 0.11 * b) / (n * 255) - 0.5 : 0;
+    }
+  }
+  return brainInput;
+}
+
+// Ground truth for probe training. The network never receives any of this; it
+// exists solely to mark the probes' homework.
+// The facts each concept unit is checked against. Never fed to the network -
+// only used afterwards to work out what a unit came to track.
+function conceptFacts(c, truth) {
+  return [truth.fruit, truth.water, truth.tree,
+          c.hunger > 0.6 ? 1 : 0, c.thirst > 0.6 ? 1 : 0,
+          truth.heard,
+          c.speed > 1.5 ? 1 : 0,
+          crew.every((o) => o === c || o.group.position.distanceTo(c.group.position) > 18)
+            ? 1 : 0];
+}
+
+function groundTruth(c) {
+  const g = c.group.position;
+  let fruit = 0;
+  const fwdX = Math.sin(c.heading), fwdZ = Math.cos(c.heading);
+  for (const f of fruits) {
+    if (!f.visible) continue;
+    const dx = f.position.x - g.x, dz = f.position.z - g.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 26) continue;
+    // In view = within the ~78° cone the vision camera actually renders.
+    if ((dx * fwdX + dz * fwdZ) / dist > 0.62) { fruit = 1; break; }
+  }
+  let water = 0;
+  for (const pl of pools) if (pl.position.distanceTo(g) < 9) { water = 1; break; }
+  return {
+    fruit,
+    water,
+    tree: TREE.position.distanceTo(g) < 10 ? 1 : 0,
+    hungry: c.hunger > 0.6 ? 1 : 0,
+    thirsty: c.thirst > 0.6 ? 1 : 0,
+    heard: ears.heard.some((v) => v > 0.2) ? 1 : 0,
+  };
+}
+
+// ── the translator ───────────────────────────────────────────────────────
+// An LLM writing first-person narration FROM the network's real readout.
+//
+// SPEC_SHEET_MIND section 0 draws the line this respects: the model is a
+// translator, never the creature. It is shown in its own panel, labelled, with
+// the numbers that produced it visible underneath — so nobody can mistake
+// fluent prose for a 20,000-parameter network having an inner life.
+//
+// The key lives in server/mind.py, not here. A key in browser JavaScript is
+// readable by anyone with devtools open.
+let narrating = false;
+let narration = "", narrationFrom = "", narrateAt = 0, narrateBusy = false;
+
+// What the eye is mostly seeing, in words the model can ground a sentence in.
+// Derived from the actual vision buffer, not from world state — if the creature
+// cannot see it, it cannot be narrated.
+function viewSummary() {
+  let warm = 0, cool = 0, bright = 0, leftW = 0, rightW = 0;
+  for (let y = 0; y < BH; y++) {
+    for (let x = 0; x < BW; x++) {
+      const v = brainInput[y * BW + x] + 0.5;
+      if (v > 0.55) { bright++; (x < BW / 2 ? leftW++ : rightW++); }
+      if (v > 0.62) warm++; else if (v < 0.36) cool++;
+    }
+  }
+  if (bright < 12) return "mostly dark, nothing clear";
+  const side = leftW > rightW * 1.4 ? "to the left"
+             : rightW > leftW * 1.4 ? "to the right" : "straight ahead";
+  const tone = warm > cool * 1.3 ? "something bright"
+             : cool > warm * 1.3 ? "something dark and cool" : "mixed shapes";
+  return `${tone}, ${side}`;
+}
+
+async function narrate(c, heardWord) {
+  if (!narrating || narrateBusy) return;
+  const now = performance.now();
+  if (now - narrateAt < 6000) return;      // one call per creature per 6s
+  narrateAt = now; narrateBusy = true;
+  const lit = [...c.brain.aHid].filter((v) => Math.abs(v) > 0.5).length;
+  const body = {
+    name: c.name, fwd: c.brain.aOut[0], turn: c.brain.aOut[1], eat: c.brain.aOut[2],
+    hunger: c.hunger, thirst: c.thirst, lit, heard: heardWord, view: viewSummary(),
+  };
+  try {
+    const r = await fetch("http://127.0.0.1:8421/", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    if (d.text) {
+      narration = d.text;
+      narrationFrom = `fwd ${body.fwd.toFixed(2)} · hunger ${body.hunger.toFixed(2)}`
+        + ` · thirst ${body.thirst.toFixed(2)} · ${lit}/32 lit`
+        + (heardWord ? ` · heard "${heardWord}"` : "") + ` · ${body.view}`;
+    }
+  } catch {
+    narration = "(mind server not running — python3 server/mind.py)";
+    narrationFrom = "";
+  }
+  narrateBusy = false;
+}
+
+// ── speaking thoughts aloud ──────────────────────────────────────────────
+// "I wasn't able to listen to any thoughts" — so let them say it.
+//
+// Throttled hard and only on CHANGE. A creature narrating every frame is
+// unlistenable, and speaking an unchanged thought makes it sound like a stuck
+// recording rather than a mind.
+let speaking = false;
+let lastSpoken = "", lastSpokeAt = 0;
+
+function speakThought(c) {
+  if (!speaking || !window.speechSynthesis) return;
+  const now = performance.now();
+  if (c.thought === lastSpoken || now - lastSpokeAt < 4500) return;
+  if (window.speechSynthesis.speaking) return;    // never queue up a backlog
+  lastSpoken = c.thought; lastSpokeAt = now;
+  const u = new SpeechSynthesisUtterance(c.thought.replace(/ · /g, ", "));
+  // Different pitch per creature so you can tell who is talking without looking.
+  u.pitch = c.name === "Eve" ? 1.35 : 0.8;
+  u.rate = 1.05;
+  u.volume = 0.85;
+  window.speechSynthesis.speak(u);
+}
+
+// ── evolution ────────────────────────────────────────────────────────────
+// Neuroevolution with ELITISM. The 2D build lost this and fitness collapsed
+// from 3480 back to 465 because both children were mutated and the champion was
+// simply discarded each round. One child is an exact copy; only the other
+// mutates.
+// Tuned by working out the actual economics (tests/tree_econ.mjs), not by feel.
+//
+// 75 was WRONG and I had shipped it. One bite clears hunger entirely, buying
+// ~125s of life worth 250 fitness; at a 75 penalty that nets 175, while an
+// ordinary fruit nets 130. The Tree paid MORE than obeying, so evolution would
+// simply have farmed it and the commandment would have been decorative.
+//
+// At 160 a bite nets 90 — still far better than dying, still clearly worse than
+// a fruit you could have eaten instead. Which is the shape a temptation needs:
+// never the best option, always better than nothing.
+const TREE_PENALTY = 160;
+const brokeLog = [];
+let generation = 0;
+let bestBrain = null, bestFitness = 0;
+const GEN_SECONDS = 45;
+let genClock = 0;
+
+// Survives a reload, so leaving it running overnight is worth something.
+try {
+  const saved = JSON.parse(localStorage.getItem("eden.best") || "null");
+  if (saved) {
+    bestBrain = new Brain(saved.shape[0], saved.shape[1], saved.shape[2]);
+    bestBrain.w1.set(saved.w1); bestBrain.b1.set(saved.b1);
+    bestBrain.w2.set(saved.w2); bestBrain.b2.set(saved.b2);
+    bestFitness = saved.fitness || 0;
+    generation = saved.generation || 0;
+  }
+} catch {}
+
+function saveBest() {
+  try {
+    localStorage.setItem("eden.best", JSON.stringify({
+      shape: bestBrain.shape, fitness: bestFitness, generation,
+      w1: [...bestBrain.w1], b1: [...bestBrain.b1],
+      w2: [...bestBrain.w2], b2: [...bestBrain.b2],
+    }));
+  } catch {}
+}
+
+function nextGeneration() {
+  const champ = crew.reduce((a, b) => (b.fitness > a.fitness ? b : a));
+  if (champ.fitness > bestFitness) {
+    bestFitness = champ.fitness;
+    bestBrain = champ.brain.clone();
+    saveBest();
+  }
+  generation++;
+  genClock = 0;
+  const source = bestBrain || champ.brain;
+  crew.forEach((c, i) => {
+    c.brain = i === 0 ? source.clone() : source.clone().mutate();
+    c.alive = true;
+    c.age = 0; c.eaten = 0; c.drunk = 0; c.tree = false;
+    c.hunger = 0.3; c.thirst = 0.3; c.energy = 0.8;
+    const a = Math.random() * 6.28, r = 6 + Math.random() * 10;
+    c.group.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    c.group.position.y = groundY(c.group.position.x, c.group.position.z);
+    c.heading = Math.random() * 6.28;
+  });
+  for (const f of fruits) f.visible = true;
+}
+
+// ── ears ─────────────────────────────────────────────────────────────────
+const ears = new Ears((word) => {
+  // good / no are reinforcement, applied to whoever is in focus RIGHT NOW —
+  // the weights that were active a moment ago are the ones being judged.
+  if (word === "good") crew[focus].brain.reinforce(+1);
+  if (word === "no" || word === "dont") crew[focus].brain.reinforce(-1);
+  flash(word);
+});
+
+let flashMsg = "", flashAt = 0;
+function flash(w) { flashMsg = w; flashAt = performance.now(); }
+
+// ── input ────────────────────────────────────────────────────────────────
+const keys = {};
+addEventListener("keydown", (e) => {
+  keys[e.code] = true;
+  if (e.code === "KeyC") firstPerson = !firstPerson;
+  if (e.code === "KeyE") driving = !driving;
+  if (e.code === "KeyM") ears.toggle();
+  if (e.code === "KeyT") turbo = !turbo;
+  if (e.code === "KeyL") narrating = !narrating;
+  if (e.code === "KeyV") { speaking = !speaking;
+    if (!speaking) window.speechSynthesis?.cancel(); }
+  if (e.code === "KeyR") { localStorage.removeItem("eden.best");
+    bestBrain = null; bestFitness = 0; generation = 0; nextGeneration(); }
+  if (e.code === "KeyH") document.getElementById("hud").classList.toggle("hidden");
+  if (e.code === "KeyG") { crew[focus].brain.reinforce(+1); flash("good"); }
+  if (e.code === "KeyN") { crew[focus].brain.reinforce(-1); flash("no"); }
+  if (e.code === "Tab") { e.preventDefault(); focus = (focus + 1) % crew.length; }
+});
+addEventListener("keyup", (e) => (keys[e.code] = false));
+addEventListener("resize", () => {
+  camera.aspect = W() / H(); camera.updateProjectionMatrix();
+  renderer.setSize(W(), H());
+});
+renderer.domElement.addEventListener("click", () => renderer.domElement.requestPointerLock());
+addEventListener("mousemove", (e) => {
+  if (document.pointerLockElement && driving) crew[focus].heading -= e.movementX * 0.0026;
+});
+
+// ── HUD ──────────────────────────────────────────────────────────────────
+const hidden = document.getElementById("hidden");
+for (let i = 0; i < 24; i++) hidden.appendChild(document.createElement("div"));
+const cells = [...hidden.children];
+
+// Probe rows, built once.
+const lexBox = document.getElementById("lexicon");
+const lexRows = Array.from({ length: N_CONCEPTS }, () => {
+  const row = document.createElement("div");
+  row.className = "lrow";
+  row.innerHTML = `<span class="lu"></span><span class="pbar"><i></i></span>` +
+                  `<span class="lw"></span>`;
+  lexBox.appendChild(row);
+  return { unit: row.querySelector(".lu"), bar: row.querySelector("i"),
+           word: row.querySelector(".lw") };
+});
+
+const probeBox = document.getElementById("probes");
+const probeRows = ["fruit in view", "water near", "tree near",
+                   "is hungry", "is thirsty", "heard a word"].map((n) => {
+  const row = document.createElement("div");
+  row.className = "prow";
+  row.innerHTML = `<span class="pname">${n}</span>` +
+    `<span class="pbar"><i></i></span><span class="pacc"></span>`;
+  probeBox.appendChild(row);
+  return { name: row.querySelector(".pname"), bar: row.querySelector("i"),
+           acc: row.querySelector(".pacc") };
+});
+
+function setSigned(el, v) {
+  const w = Math.min(50, Math.abs(v) * 50);
+  el.style.background = v >= 0 ? "#6fc98a" : "#d6706a";
+  el.style.left = v >= 0 ? "50%" : `${50 - w}%`;
+  el.style.width = `${w}%`;
+}
+
+function updateHud(c, fwd, turn, eat) {
+  document.getElementById("name").textContent = c.name + (driving ? "  ← you" : "");
+  document.getElementById("b-hunger").style.width = `${c.hunger * 100}%`;
+  document.getElementById("b-thirst").style.width = `${c.thirst * 100}%`;
+  document.getElementById("b-energy").style.width = `${c.energy * 100}%`;
+  setSigned(document.getElementById("a-fwd"), fwd);
+  setSigned(document.getElementById("a-turn"), turn);
+  setSigned(document.getElementById("a-eat"), eat);
+  // REAL activations now — this is the network's hidden layer, this frame.
+  const h = c.brain.aHid;
+  for (let i = 0; i < cells.length; i++) {
+    const v = Math.min(1, Math.abs(h[i] || 0));
+    cells[i].style.background = (h[i] || 0) >= 0
+      ? `rgb(${26 + 40 * v | 0},${34 + 170 * v | 0},${30 + 80 * v | 0})`
+      : `rgb(${26 + 200 * v | 0},${34 + 40 * v | 0},${30 + 55 * v | 0})`;
+  }
+  const lex = c.lexicon.read();
+  lexRows.forEach((row, i) => {
+    const m = lex[i];
+    row.unit.textContent = `u${i}`;
+    row.bar.style.width = `${Math.min(100, c.saying[i] * 100).toFixed(0)}%`;
+    row.bar.style.background = m.settled
+      ? (m.r > 0 ? "#7fb4d6" : "#c98f9f") : "#3a4650";
+    row.word.textContent = m.settled
+      ? `${m.word} ${m.r > 0 ? "+" : "−"}${Math.abs(m.r).toFixed(2)}`
+      : m.word;
+    row.word.style.color = m.settled ? "#a9c6dc" : "#4e5f68";
+  });
+
+  const pr = c.probes.read();
+  probeRows.forEach((row, i) => {
+    const r = pr[i];
+    row.name.textContent = r.name;
+    row.bar.style.width = `${(r.p * 100).toFixed(0)}%`;
+    // Colour by whether the probe is TRUSTWORTHY, not by what it currently
+    // says. A confident reading from a probe that cannot predict anything is
+    // the exact thing this design exists to prevent.
+    row.bar.style.background =
+      r.verdict === "clear" ? "#6fc98a" :
+      r.verdict === "weak" ? "#c9a86f" : "#4a5560";
+    row.acc.textContent = r.verdict === "learning"
+      ? "learning…" : `${(r.acc * 100).toFixed(0)}% · ${r.verdict}`;
+  });
+  document.getElementById("thought").textContent = c.thought;
+  speakThought(c);
+  const lw = ears.lastWord && performance.now() - ears.lastWord.at < 4000
+    ? ears.lastWord.word : null;
+  narrate(c, lw);
+  document.getElementById("narration").textContent =
+    narrating ? (narration || "thinking…") : "press L for AI narration";
+  document.getElementById("narration-from").textContent =
+    narrating ? narrationFrom : "";
+  const bl = document.getElementById("broke");
+  if (brokeLog.length) {
+    const hs = brokeLog.map((b) => b.hunger);
+    const mean = hs.reduce((a, b) => a + b, 0) / hs.length;
+    const min = Math.min(...hs);
+    const last = brokeLog[brokeLog.length - 1];
+    bl.textContent = `${brokeLog.length} broke · avg hunger ${mean.toFixed(2)}` +
+      ` · earliest ${min.toFixed(2)} · last: ${last.name} at ${last.hunger.toFixed(2)}`;
+    bl.style.color = mean < 0.5 ? "#d6706a" : "#c9a86f";
+  } else {
+    bl.textContent = "nobody has touched the Tree";
+    bl.style.color = "#5f7266";
+  }
+  document.getElementById("gen").textContent =
+    `gen ${generation} · best ${Math.round(bestFitness)} · ` +
+    `now ${Math.round(c.fitness)}${c.alive ? "" : " · DEAD"}` +
+    `${turbo ? " · ×8" : ""}`;
+  const hearing = document.getElementById("hearing");
+  const recent = performance.now() - flashAt < 2200;
+  hearing.textContent = ears.unsupported ? "voice unsupported in this browser"
+    : !ears.listening ? "press M to listen"
+    : recent ? `"${ears.lastWord?.said || flashMsg}" → ${flashMsg}`
+    : ears.lastMiss ? `"${ears.lastMiss}" → not a signal it knows`
+    : "listening…";
+  if (speaking) hearing.textContent += "  · speaking";
+  hearing.style.color = recent ? "#e8c86a" : ears.listening ? "#6fc98a" : "#61735f";
+}
+
+// ── loop ─────────────────────────────────────────────────────────────────
+const clock = new THREE.Clock();
+const camTarget = new THREE.Vector3();
+let acc = 0, frames = 0, fpsT = 0;
+
+function tick() {
+  requestAnimationFrame(tick);
+  const dt = Math.min(0.05, clock.getDelta());
+  const me = crew[focus];
+  // Vision before thinking: the brain must eat this frame's pixels.
+  acc += dt;
+  if (acc > 0.05) { acc = 0; renderVision(me); }
+
+  const fwd  = driving ? ((keys.KeyW || keys.ArrowUp) ? 1 : 0) : 0.55;
+  const turn = driving ? (((keys.KeyD || keys.ArrowRight) ? 1 : 0)
+                        - ((keys.KeyA || keys.ArrowLeft) ? 1 : 0)) : Math.sin(performance.now() * 0.0004) * 0.6;
+  const eat  = keys.Space ? 1 : 0;
+
+  ears.decay(dt);
+
+  // Turbo runs the SIMULATION faster, not the renderer — the point is to skip
+  // time, and rendering every one of those steps is what makes it slow.
+  const steps = turbo ? 8 : 1;
+  genClock += dt * steps;
+  if (genClock > GEN_SECONDS || crew.every((c) => !c.alive)) nextGeneration();
+
+  for (const c of crew) {
+    // Every creature thinks every frame, INCLUDING the one you are driving.
+    // That is the point of the take-control mechanic: the panel shows what the
+    // brain wanted while you did something else.
+    // Hear the other one, quieter with distance.
+    const other = crew.find((o) => o !== c);
+    heardSaying.set(other ? other.saying : ZERO_CONCEPTS);
+    if (other) {
+      const d = other.group.position.distanceTo(c.group.position);
+      const gain = Math.max(0, 1 - d / 30);
+      for (let i = 0; i < N_CONCEPTS; i++) heardSaying[i] *= gain;
+    }
+
+    const out = feel(c, brainInput, ears.heard, heardSaying);
+    // Outputs 3..10 are what this creature is emitting. Rectified: a signal is
+    // something you send or do not send, not something you send negatively.
+    for (let i = 0; i < N_CONCEPTS; i++) c.saying[i] = Math.max(0, out[3 + i]);
+    const truth = groundTruth(c);
+    c.thought = describe(c, ears.heard);
+    c.probes.update(c.brain.aHid, truth);
+    c.lexicon.observe(c.saying, conceptFacts(c, truth));
+    for (let k = 0; k < steps; k++) {
+      if (c === me && driving) c.update(dt, fwd, turn, eat);
+      else c.update(dt, out[0], out[1], out[2]);
+    }
+  }
+
+  if (firstPerson) {
+    me.eye.getWorldPosition(camera.position);
+    camera.quaternion.copy(me.neck.getWorldQuaternion(new THREE.Quaternion()));
+    camera.rotateY(Math.PI);
+  } else {
+    const back = new THREE.Vector3(-Math.sin(me.heading), 0, -Math.cos(me.heading));
+    camTarget.copy(me.group.position).addScaledVector(back, 6.5).setY(
+      me.group.position.y + 3.4);
+    camera.position.lerp(camTarget, Math.min(1, dt * 6));
+    camera.lookAt(me.group.position.x, me.group.position.y + 1.5, me.group.position.z);
+  }
+
+  // Vision at ~20Hz. It is a second full render; doing it every frame is the
+  // single easiest way to halve the frame rate for no visible benefit.
+
+
+  updateHud(me, fwd, turn, eat);
+  renderer.render(scene, camera);
+
+  if ((fpsT += dt) > 0.5) {
+    document.getElementById("fps").textContent =
+      `${Math.round(frames / fpsT)} fps`;
+    frames = 0; fpsT = 0;
+  }
+  frames++;
+}
+tick();

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Load-time smoke test.
+#
+# There is no browser available here, so eden.js is evaluated under a permissive
+# three.js stub and browser-global shims. It renders nothing — it exists to catch
+# the class of bug that blanks the page and leaves no trace in any static check:
+# temporal dead zones, undefined references, wrong declaration order.
+#
+# It has already earned its keep once: N_SENSES referenced N_CONCEPTS five lines
+# before that const was declared, which threw on load and showed as an empty
+# page with the server happily returning 200 for every file.
+set -e
+cd "$(dirname "$0")/stub"
+cp ../../web/{eden.js,brain.js,voice.js,probes.js,lexicon.js} .
+python3 - <<'PY'
+p = "eden.js"; s = open(p).read()
+s = s.replace('import * as THREE from "three";',
+              'import THREEDEFAULT from "./three.js";\nconst THREE = THREEDEFAULT;')
+open(p, "w").write(s)
+PY
+node shim.mjs
