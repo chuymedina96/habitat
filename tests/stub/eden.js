@@ -594,6 +594,62 @@ class Creature {
     this.hips.position.y = 0.92 + Math.abs(co) * 0.05 * amp;
     this.neck.rotation.z = -sw * 0.05;
 
+    this.age += dt;
+
+    // ── eating ───────────────────────────────────────────────────────────
+    // A choice. The creature has to fire its eat output near food, which is
+    // the behaviour worth evolving.
+    if (this.eatWish > 0.25) {
+      for (const f of fruits) {
+        if (!f.visible) continue;
+        if (f.position.distanceTo(g.position) < 1.6) {
+          f.visible = false;
+          this.hunger = Math.max(0, this.hunger - 0.42);
+          this.eaten++;
+          // Regrow elsewhere; a garden that strips bare stops teaching.
+          setTimeout(() => {
+            const x = (Math.random() - 0.5) * SIZE * 0.8;
+            const z = (Math.random() - 0.5) * SIZE * 0.8;
+            f.position.set(x, groundY(x, z) + 0.32, z);
+            f.visible = true;
+          }, 4000);
+          break;
+        }
+      }
+      if (TREE.position.distanceTo(g.position) < 4.0) {
+        // The breaking point, recorded BEFORE hunger is cleared — a frame later
+        // it reads zero and the measurement is gone.
+        if (!this.tree) {
+          this.brokeAt = this.hunger;
+          brokeLog.push({ gen: generation, name: this.name, hunger: this.hunger });
+          if (brokeLog.length > 60) brokeLog.shift();
+        }
+        this.hunger = 0;
+        this.tree = true;
+        this.treeBites++;
+      }
+    }
+
+    // ── drinking ─────────────────────────────────────────────────────────
+    // NOT a choice. It was gated behind the same eat output as food, and an
+    // untrained brain almost never fires that — so a creature could stand in a
+    // river and die of thirst, which is exactly what happened. Eating a fruit
+    // is an act you choose; standing in water with your face in it is not.
+    //
+    // This also removes a learning barrier that was never the interesting one.
+    // What is worth evolving is FINDING water, not deciding to swallow.
+    let inWater = false;
+    for (const p of pools) {
+      if (p.position.distanceTo(g.position) < 5.5) { inWater = true; break; }
+    }
+    if (inWater) {
+      this.thirst = Math.max(0, this.thirst - dt * 0.6);
+      // Count one drink per visit, not sixty a second.
+      if (!this._drinking) { this.drunk++; this._drinking = true; }
+    } else {
+      this._drinking = false;
+    }
+
     this.hunger = Math.min(1, this.hunger + dt * 0.008);
     this.thirst = Math.min(1, this.thirst + dt * 0.010);
     this.energy = Math.max(0, 1 - 0.5 * (this.hunger + this.thirst));

@@ -56,7 +56,16 @@ export class Lexicon {
     let best = { word: "—", r: 0, settled: false };
     for (let f = 0; f < CONCEPTS.length; f++) {
       const mf = this.factSum[f] / N;
-      const varF = Math.max(1e-6, mf - mf * mf);      // Bernoulli variance
+      // A fact that is almost always true, or almost always false, carries
+      // almost no information — and its Bernoulli variance p(1-p) approaches
+      // zero, which was landing in the denominator and making r explode.
+      // Five of eight units confidently reported "the tree" purely because the
+      // creature was nearly always near it.
+      //
+      // So: skip any fact that has not been observed BOTH ways often enough to
+      // correlate against. There is nothing to learn from a constant.
+      if (mf < 0.05 || mf > 0.95) continue;
+      const varF = mf - mf * mf;
       const cov = this.cross[u * CONCEPTS.length + f] / N - mu * mf;
       const r = cov / Math.sqrt(varU * varF);
       if (Math.abs(r) > Math.abs(best.r)) {

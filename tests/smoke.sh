@@ -19,3 +19,7 @@ s = s.replace('import * as THREE from "three";',
 open(p, "w").write(s)
 PY
 node shim.mjs
+
+# Mechanics, not syntax. A module that loads perfectly into a world where
+# nothing can eat or drink is still broken.
+node ../alive_test.mjs
