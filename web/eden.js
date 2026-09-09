@@ -423,6 +423,68 @@ function downsampleForBrain() {
   return brainInput;
 }
 
+// ── the translator ───────────────────────────────────────────────────────
+// An LLM writing first-person narration FROM the network's real readout.
+//
+// SPEC_SHEET_MIND section 0 draws the line this respects: the model is a
+// translator, never the creature. It is shown in its own panel, labelled, with
+// the numbers that produced it visible underneath — so nobody can mistake
+// fluent prose for a 20,000-parameter network having an inner life.
+//
+// The key lives in server/mind.py, not here. A key in browser JavaScript is
+// readable by anyone with devtools open.
+let narrating = false;
+let narration = "", narrationFrom = "", narrateAt = 0, narrateBusy = false;
+
+// What the eye is mostly seeing, in words the model can ground a sentence in.
+// Derived from the actual vision buffer, not from world state — if the creature
+// cannot see it, it cannot be narrated.
+function viewSummary() {
+  let warm = 0, cool = 0, bright = 0, leftW = 0, rightW = 0;
+  for (let y = 0; y < BH; y++) {
+    for (let x = 0; x < BW; x++) {
+      const v = brainInput[y * BW + x] + 0.5;
+      if (v > 0.55) { bright++; (x < BW / 2 ? leftW++ : rightW++); }
+      if (v > 0.62) warm++; else if (v < 0.36) cool++;
+    }
+  }
+  if (bright < 12) return "mostly dark, nothing clear";
+  const side = leftW > rightW * 1.4 ? "to the left"
+             : rightW > leftW * 1.4 ? "to the right" : "straight ahead";
+  const tone = warm > cool * 1.3 ? "something bright"
+             : cool > warm * 1.3 ? "something dark and cool" : "mixed shapes";
+  return `${tone}, ${side}`;
+}
+
+async function narrate(c, heardWord) {
+  if (!narrating || narrateBusy) return;
+  const now = performance.now();
+  if (now - narrateAt < 6000) return;      // one call per creature per 6s
+  narrateAt = now; narrateBusy = true;
+  const lit = [...c.brain.aHid].filter((v) => Math.abs(v) > 0.5).length;
+  const body = {
+    name: c.name, fwd: c.brain.aOut[0], turn: c.brain.aOut[1], eat: c.brain.aOut[2],
+    hunger: c.hunger, thirst: c.thirst, lit, heard: heardWord, view: viewSummary(),
+  };
+  try {
+    const r = await fetch("http://127.0.0.1:8421/", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    if (d.text) {
+      narration = d.text;
+      narrationFrom = `fwd ${body.fwd.toFixed(2)} · hunger ${body.hunger.toFixed(2)}`
+        + ` · thirst ${body.thirst.toFixed(2)} · ${lit}/32 lit`
+        + (heardWord ? ` · heard "${heardWord}"` : "") + ` · ${body.view}`;
+    }
+  } catch {
+    narration = "(mind server not running — python3 server/mind.py)";
+    narrationFrom = "";
+  }
+  narrateBusy = false;
+}
+
 // ── speaking thoughts aloud ──────────────────────────────────────────────
 // "I wasn't able to listen to any thoughts" — so let them say it.
 //
@@ -521,6 +583,7 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyE") driving = !driving;
   if (e.code === "KeyM") ears.toggle();
   if (e.code === "KeyT") turbo = !turbo;
+  if (e.code === "KeyL") narrating = !narrating;
   if (e.code === "KeyV") { speaking = !speaking;
     if (!speaking) window.speechSynthesis?.cancel(); }
   if (e.code === "KeyR") { localStorage.removeItem("eden.best");
@@ -570,6 +633,13 @@ function updateHud(c, fwd, turn, eat) {
   }
   document.getElementById("thought").textContent = c.thought;
   speakThought(c);
+  const lw = ears.lastWord && performance.now() - ears.lastWord.at < 4000
+    ? ears.lastWord.word : null;
+  narrate(c, lw);
+  document.getElementById("narration").textContent =
+    narrating ? (narration || "thinking…") : "press L for AI narration";
+  document.getElementById("narration-from").textContent =
+    narrating ? narrationFrom : "";
   document.getElementById("gen").textContent =
     `gen ${generation} · best ${Math.round(bestFitness)} · ` +
     `now ${Math.round(c.fitness)}${c.alive ? "" : " · DEAD"}` +
