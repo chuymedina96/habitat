@@ -222,6 +222,8 @@ class Creature {
     this.player = false;
     this.brain = new Brain(N_SENSES, N_HIDDEN, 3);
     this.thought = "…";
+    this.alive = true;
+    this.age = 0; this.eaten = 0; this.drunk = 0; this.tree = false;
     // Head-height camera anchor — this is where first person looks from, so it
     // moves with the walk bob and the view feels like a body rather than a drone.
     this.eye = new THREE.Object3D();
@@ -229,7 +231,9 @@ class Creature {
     this.neck.add(this.eye);
   }
 
-  update(dt, forward, turn) {
+  update(dt, forward, turn, eat = 0) {
+    this.eatWish = eat;
+    if (!this.alive) return;
     this.heading -= turn * dt * 2.4;
     const target = Math.max(0, forward) * 4.2;
     this.speed += (target - this.speed) * Math.min(1, dt * 7);
@@ -254,16 +258,59 @@ class Creature {
     this.hips.position.y = 0.95 + Math.abs(Math.cos(this.phase)) * 0.055
                                 * Math.min(1, this.speed / 3.2);
 
+    this.age += dt;
+
+    // Eat, drink, and touch the Tree. Without any of this, fitness is just age
+    // and evolution selects for standing still — which is exactly what a
+    // creature that cannot interact would learn to do.
+    if (this.eatWish > 0.25) {
+      for (const f of fruits) {
+        if (!f.visible) continue;
+        if (f.position.distanceTo(g.position) < 1.3) {
+          f.visible = false;
+          this.hunger = Math.max(0, this.hunger - 0.42);
+          this.eaten++;
+          // Regrow elsewhere; a garden that strips bare stops teaching after a
+          // minute.
+          setTimeout(() => {
+            const x = (Math.random() - 0.5) * SIZE * 0.8;
+            const z = (Math.random() - 0.5) * SIZE * 0.8;
+            f.position.set(x, groundY(x, z) + 0.32, z);
+            f.visible = true;
+          }, 4000);
+          break;
+        }
+      }
+      for (const p of pools) {
+        if (p.position.distanceTo(g.position) < 4.6) {
+          this.thirst = Math.max(0, this.thirst - 0.5);
+          this.drunk++;
+          break;
+        }
+      }
+      if (TREE.position.distanceTo(g.position) < 3.2) {
+        this.hunger = 0;          // the Tree clears hunger completely
+        this.tree = true;
+      }
+    }
+
     this.hunger = Math.min(1, this.hunger + dt * 0.008);
     this.thirst = Math.min(1, this.thirst + dt * 0.010);
     this.energy = Math.max(0, 1 - 0.5 * (this.hunger + this.thirst));
+    if (this.hunger >= 1 || this.thirst >= 1) this.alive = false;
+  }
+
+  get fitness() {
+    // Age first, because survival is the objective. Counting only food selects
+    // for creatures that gorge and then die of thirst.
+    return this.age * 2 + this.eaten * 25 + this.drunk * 25;
   }
 }
 
 const adam = new Creature("Adam", -6, 6, 0xd8a373, 0x8a6b46);
 const eve  = new Creature("Eve",   6, -5, 0xe0b089, 0x7a5a80);
 const crew = [adam, eve];
-let focus = 0, driving = true, firstPerson = false;
+let focus = 0, driving = true, firstPerson = false, turbo = false;
 
 // ── thinking ─────────────────────────────────────────────────────────────
 function feel(c, vision, heard) {
@@ -376,6 +423,61 @@ function downsampleForBrain() {
   return brainInput;
 }
 
+// ── evolution ────────────────────────────────────────────────────────────
+// Neuroevolution with ELITISM. The 2D build lost this and fitness collapsed
+// from 3480 back to 465 because both children were mutated and the champion was
+// simply discarded each round. One child is an exact copy; only the other
+// mutates.
+let generation = 0;
+let bestBrain = null, bestFitness = 0;
+const GEN_SECONDS = 45;
+let genClock = 0;
+
+// Survives a reload, so leaving it running overnight is worth something.
+try {
+  const saved = JSON.parse(localStorage.getItem("eden.best") || "null");
+  if (saved) {
+    bestBrain = new Brain(saved.shape[0], saved.shape[1], saved.shape[2]);
+    bestBrain.w1.set(saved.w1); bestBrain.b1.set(saved.b1);
+    bestBrain.w2.set(saved.w2); bestBrain.b2.set(saved.b2);
+    bestFitness = saved.fitness || 0;
+    generation = saved.generation || 0;
+  }
+} catch {}
+
+function saveBest() {
+  try {
+    localStorage.setItem("eden.best", JSON.stringify({
+      shape: bestBrain.shape, fitness: bestFitness, generation,
+      w1: [...bestBrain.w1], b1: [...bestBrain.b1],
+      w2: [...bestBrain.w2], b2: [...bestBrain.b2],
+    }));
+  } catch {}
+}
+
+function nextGeneration() {
+  const champ = crew.reduce((a, b) => (b.fitness > a.fitness ? b : a));
+  if (champ.fitness > bestFitness) {
+    bestFitness = champ.fitness;
+    bestBrain = champ.brain.clone();
+    saveBest();
+  }
+  generation++;
+  genClock = 0;
+  const source = bestBrain || champ.brain;
+  crew.forEach((c, i) => {
+    c.brain = i === 0 ? source.clone() : source.clone().mutate();
+    c.alive = true;
+    c.age = 0; c.eaten = 0; c.drunk = 0; c.tree = false;
+    c.hunger = 0.3; c.thirst = 0.3; c.energy = 0.8;
+    const a = Math.random() * 6.28, r = 6 + Math.random() * 10;
+    c.group.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    c.group.position.y = groundY(c.group.position.x, c.group.position.z);
+    c.heading = Math.random() * 6.28;
+  });
+  for (const f of fruits) f.visible = true;
+}
+
 // ── ears ─────────────────────────────────────────────────────────────────
 const ears = new Ears((word) => {
   // good / no are reinforcement, applied to whoever is in focus RIGHT NOW —
@@ -395,6 +497,9 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyC") firstPerson = !firstPerson;
   if (e.code === "KeyE") driving = !driving;
   if (e.code === "KeyM") ears.toggle();
+  if (e.code === "KeyT") turbo = !turbo;
+  if (e.code === "KeyR") { localStorage.removeItem("eden.best");
+    bestBrain = null; bestFitness = 0; generation = 0; nextGeneration(); }
   if (e.code === "KeyH") document.getElementById("hud").classList.toggle("hidden");
   if (e.code === "KeyG") { crew[focus].brain.reinforce(+1); flash("good"); }
   if (e.code === "KeyN") { crew[focus].brain.reinforce(-1); flash("no"); }
@@ -439,6 +544,10 @@ function updateHud(c, fwd, turn, eat) {
       : `rgb(${26 + 200 * v | 0},${34 + 40 * v | 0},${30 + 55 * v | 0})`;
   }
   document.getElementById("thought").textContent = c.thought;
+  document.getElementById("gen").textContent =
+    `gen ${generation} · best ${Math.round(bestFitness)} · ` +
+    `now ${Math.round(c.fitness)}${c.alive ? "" : " · DEAD"}` +
+    `${turbo ? " · ×8" : ""}`;
   const hearing = document.getElementById("hearing");
   const recent = performance.now() - flashAt < 2200;
   hearing.textContent = ears.unsupported ? "voice unsupported in this browser"
@@ -467,14 +576,22 @@ function tick() {
 
   ears.decay(dt);
 
+  // Turbo runs the SIMULATION faster, not the renderer — the point is to skip
+  // time, and rendering every one of those steps is what makes it slow.
+  const steps = turbo ? 8 : 1;
+  genClock += dt * steps;
+  if (genClock > GEN_SECONDS || crew.every((c) => !c.alive)) nextGeneration();
+
   for (const c of crew) {
     // Every creature thinks every frame, INCLUDING the one you are driving.
     // That is the point of the take-control mechanic: the panel shows what the
     // brain wanted while you did something else.
     const out = feel(c, brainInput, ears.heard);
     c.thought = describe(c, ears.heard);
-    if (c === me && driving) c.update(dt, fwd, turn);
-    else c.update(dt, out[0], out[1]);
+    for (let k = 0; k < steps; k++) {
+      if (c === me && driving) c.update(dt, fwd, turn, eat);
+      else c.update(dt, out[0], out[1], out[2]);
+    }
   }
 
   if (firstPerson) {
