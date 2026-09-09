@@ -9,6 +9,8 @@
 // that renders at 64x48 on the simulation tick rather than every frame.
 
 import * as THREE from "three";
+import { Brain, WORDS } from "./brain.js";
+import { Ears } from "./voice.js";
 
 const W = () => window.innerWidth;
 const H = () => window.innerHeight;
@@ -156,6 +158,17 @@ for (let i = 0; i < 26; i++) {
   fruits.push(f);
 }
 
+// ── senses ───────────────────────────────────────────────────────────────
+// vision (32x24 grey) + hunger/thirst/energy + one channel per word it can hear.
+// The words sit in the SAME vector as everything else on purpose: to the
+// network a spoken command is just another thing in the world, with no special
+// authority. Whether it matters is something that has to be learned.
+const N_VISION = 32 * 24;
+const N_NEEDS = 3;
+const N_SENSES = N_VISION + N_NEEDS + WORDS.length;
+const N_HIDDEN = 32;
+const senseBuf = new Float32Array(N_SENSES);
+
 // ── characters ───────────────────────────────────────────────────────────
 // Built from primitives rather than loaded from a GLB, so this runs with no
 // asset pipeline and no download. The spec's plan to swap in a rigged Mixamo
@@ -207,6 +220,8 @@ class Creature {
     this.speed = 0; this.phase = 0;
     this.hunger = 0.35; this.thirst = 0.35; this.energy = 0.8;
     this.player = false;
+    this.brain = new Brain(N_SENSES, N_HIDDEN, 3);
+    this.thought = "…";
     // Head-height camera anchor — this is where first person looks from, so it
     // moves with the walk bob and the view feels like a body rather than a drone.
     this.eye = new THREE.Object3D();
@@ -249,6 +264,40 @@ const adam = new Creature("Adam", -6, 6, 0xd8a373, 0x8a6b46);
 const eve  = new Creature("Eve",   6, -5, 0xe0b089, 0x7a5a80);
 const crew = [adam, eve];
 let focus = 0, driving = true, firstPerson = false;
+
+// ── thinking ─────────────────────────────────────────────────────────────
+function feel(c, vision, heard) {
+  senseBuf.set(vision, 0);
+  senseBuf[N_VISION] = c.hunger;
+  senseBuf[N_VISION + 1] = c.thirst;
+  senseBuf[N_VISION + 2] = c.energy;
+  senseBuf.set(heard, N_VISION + N_NEEDS);
+  return c.brain.think(senseBuf);
+}
+
+// An honest thought line.
+//
+// NOT a template matched against world state — that would be a lie with a text
+// box around it (SPEC_SHEET_MIND section 0). Every clause below is read off
+// something the network actually computed: its own outputs, its own inputs, and
+// the word channel it can genuinely hear.
+//
+// Real probes come in M1 of the mind spec. This is the honest placeholder: it
+// reports the network's state, not the world's.
+function describe(c, heard) {
+  const [fwd, turn, eat] = c.brain.aOut;
+  const bits = [];
+  const loudest = heard.indexOf(Math.max(...heard));
+  if (heard[loudest] > 0.15) bits.push(`hears "${WORDS[loudest]}"`);
+  bits.push(fwd > 0.25 ? "moving" : fwd < -0.1 ? "holding back" : "still");
+  if (Math.abs(turn) > 0.25) bits.push(turn > 0 ? "turning right" : "turning left");
+  if (eat > 0.3) bits.push("wants to eat");
+  if (c.hunger > 0.7) bits.push("hungry");
+  if (c.thirst > 0.7) bits.push("thirsty");
+  const act = c.brain.aHid.reduce((n, v) => n + (Math.abs(v) > 0.5 ? 1 : 0), 0);
+  bits.push(`${act}/${N_HIDDEN} neurons lit`);
+  return bits.join(" · ");
+}
 
 // ── vision camera ────────────────────────────────────────────────────────
 // A second camera at the eye, rendering to a 64x48 target. This IS the neural
@@ -318,13 +367,28 @@ function downsampleForBrain() {
   return brainInput;
 }
 
+// ── ears ─────────────────────────────────────────────────────────────────
+const ears = new Ears((word) => {
+  // good / no are reinforcement, applied to whoever is in focus RIGHT NOW —
+  // the weights that were active a moment ago are the ones being judged.
+  if (word === "good") crew[focus].brain.reinforce(+1);
+  if (word === "no" || word === "dont") crew[focus].brain.reinforce(-1);
+  flash(word);
+});
+
+let flashMsg = "", flashAt = 0;
+function flash(w) { flashMsg = w; flashAt = performance.now(); }
+
 // ── input ────────────────────────────────────────────────────────────────
 const keys = {};
 addEventListener("keydown", (e) => {
   keys[e.code] = true;
   if (e.code === "KeyC") firstPerson = !firstPerson;
   if (e.code === "KeyE") driving = !driving;
+  if (e.code === "KeyM") ears.toggle();
   if (e.code === "KeyH") document.getElementById("hud").classList.toggle("hidden");
+  if (e.code === "KeyG") { crew[focus].brain.reinforce(+1); flash("good"); }
+  if (e.code === "KeyN") { crew[focus].brain.reinforce(-1); flash("no"); }
   if (e.code === "Tab") { e.preventDefault(); focus = (focus + 1) % crew.length; }
 });
 addEventListener("keyup", (e) => (keys[e.code] = false));
@@ -357,12 +421,21 @@ function updateHud(c, fwd, turn, eat) {
   setSigned(document.getElementById("a-fwd"), fwd);
   setSigned(document.getElementById("a-turn"), turn);
   setSigned(document.getElementById("a-eat"), eat);
-  // Placeholder activations until the Python brain is connected (M3).
+  // REAL activations now — this is the network's hidden layer, this frame.
+  const h = c.brain.aHid;
   for (let i = 0; i < cells.length; i++) {
-    const v = Math.sin(performance.now() * 0.001 + i * 0.7) * 0.5 + 0.5;
-    cells[i].style.background =
-      `rgb(${26 + 40 * v | 0},${34 + 150 * v | 0},${30 + 70 * v | 0})`;
+    const v = Math.min(1, Math.abs(h[i] || 0));
+    cells[i].style.background = (h[i] || 0) >= 0
+      ? `rgb(${26 + 40 * v | 0},${34 + 170 * v | 0},${30 + 80 * v | 0})`
+      : `rgb(${26 + 200 * v | 0},${34 + 40 * v | 0},${30 + 55 * v | 0})`;
   }
+  document.getElementById("thought").textContent = c.thought;
+  const hearing = document.getElementById("hearing");
+  const recent = performance.now() - flashAt < 2200;
+  hearing.textContent = ears.unsupported ? "voice unsupported in this browser"
+    : !ears.listening ? "press M to listen"
+    : recent ? `heard "${flashMsg}"` : "listening…";
+  hearing.style.color = recent ? "#e8c86a" : ears.listening ? "#6fc98a" : "#61735f";
 }
 
 // ── loop ─────────────────────────────────────────────────────────────────
@@ -374,15 +447,25 @@ function tick() {
   requestAnimationFrame(tick);
   const dt = Math.min(0.05, clock.getDelta());
   const me = crew[focus];
+  // Vision before thinking: the brain must eat this frame's pixels.
+  acc += dt;
+  if (acc > 0.05) { acc = 0; renderVision(me); }
 
   const fwd  = driving ? ((keys.KeyW || keys.ArrowUp) ? 1 : 0) : 0.55;
   const turn = driving ? (((keys.KeyD || keys.ArrowRight) ? 1 : 0)
                         - ((keys.KeyA || keys.ArrowLeft) ? 1 : 0)) : Math.sin(performance.now() * 0.0004) * 0.6;
   const eat  = keys.Space ? 1 : 0;
 
+  ears.decay(dt);
+
   for (const c of crew) {
-    if (c === me) c.update(dt, fwd, turn);
-    else c.update(dt, 0.5, Math.sin(performance.now() * 0.0003 + 2) * 0.5);
+    // Every creature thinks every frame, INCLUDING the one you are driving.
+    // That is the point of the take-control mechanic: the panel shows what the
+    // brain wanted while you did something else.
+    const out = feel(c, brainInput, ears.heard);
+    c.thought = describe(c, ears.heard);
+    if (c === me && driving) c.update(dt, fwd, turn);
+    else c.update(dt, out[0], out[1]);
   }
 
   if (firstPerson) {
@@ -399,8 +482,7 @@ function tick() {
 
   // Vision at ~20Hz. It is a second full render; doing it every frame is the
   // single easiest way to halve the frame rate for no visible benefit.
-  acc += dt;
-  if (acc > 0.05) { acc = 0; renderVision(me); }
+
 
   updateHud(me, fwd, turn, eat);
   renderer.render(scene, camera);
