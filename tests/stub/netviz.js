@@ -26,7 +26,11 @@ const TOP_OUTPUT_EDGES = 90;
 // one-to-one because they are already few and individually meaningful.
 export function buildBands(nVision, nNeeds, nWords, nConcepts) {
   const bands = [];
-  for (let i = 0; i < 8; i++) bands.push({ label: "", kind: "vision" });
+  // Four bands per colour channel, kept apart. Averaging red-green together
+  // with blue-yellow would mix "is there fruit" with "is there water" into one
+  // meaningless number — the exact confusion the two channels exist to undo.
+  for (let i = 0; i < 4; i++) bands.push({ label: "", kind: "vision" });
+  for (let i = 0; i < 4; i++) bands.push({ label: "", kind: "vision2" });
   bands.push({ label: "hun", kind: "need" });
   bands.push({ label: "thi", kind: "need" });
   bands.push({ label: "enr", kind: "need" });
@@ -38,7 +42,8 @@ export function buildBands(nVision, nNeeds, nWords, nConcepts) {
 }
 
 const KIND_COL = {
-  vision: [120, 190, 235],
+  vision:  [235, 130, 130],   // red-green channel
+  vision2: [120, 190, 235],   // blue-yellow channel
   need:   [235, 150, 110],
   word:   [235, 215, 120],
   heard:  [190, 150, 235],
@@ -57,6 +62,7 @@ export class NetViz {
   // Collapse the raw input vector into band activations.
   _fillBands(aIn) {
     const { nVision, nNeeds, nWords, nConcepts } = this.d;
+    // Two channels laid end to end in the input vector; four bands each.
     const per = nVision / 8;
     for (let b = 0; b < 8; b++) {
       let sum = 0;

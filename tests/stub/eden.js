@@ -394,7 +394,7 @@ for (let i = 0; i < 26; i++) {
 // The words sit in the SAME vector as everything else on purpose: to the
 // network a spoken command is just another thing in the world, with no special
 // authority. Whether it matters is something that has to be learned.
-const N_VISION = 32 * 24;
+const N_VISION = 24 * 18 * 2;   // two colour-opponent channels
 const N_NEEDS = 3;
 // The other creature's concept units arrive as senses. THIS is the ambitious
 // bit (SPEC_SHEET_MIND open question 4): if Adam's unit 5 fires near water and
@@ -729,7 +729,10 @@ function describe(c, heard) {
 // unreadable on a panel. 32x24 greyscale is 768 numbers — enough to tell fruit
 // from water from tree, few enough that selection can actually find structure.
 const VW = 160, VH = 120;      // what you see
-const BW = 32,  BH = 24;       // what it thinks with
+// 24x18 at TWO colour-opponent channels = 864 numbers, close to the 768 one
+// greyscale channel cost. Slightly coarser spatially, and now it can see.
+const BW = 24,  BH = 18;
+const BCH = 2;                 // red-green, blue-yellow
 const visionCam = new THREE.PerspectiveCamera(78, VW / VH, 0.1, 120);
 const visionTarget = new THREE.WebGLRenderTarget(VW, VH);
 const visionCanvas = document.getElementById("vision");
@@ -759,12 +762,16 @@ function renderVision(c) {
 // Box-filter down to the brain's resolution. Averaging rather than sampling
 // every Nth pixel matters: point-sampling a 160-wide buffer down to 32 throws
 // away 96% of it, and a fruit two pixels wide simply vanishes between samples.
-const brainInput = new Float32Array(BW * BH);
+const brainInput = new Float32Array(BW * BH * BCH);
 function downsampleForBrain() {
   const sx = VW / BW, sy = VH / BH;
+  const plane = BW * BH;
   for (let y = 0; y < BH; y++) {
     for (let x = 0; x < BW; x++) {
       let r = 0, g = 0, b = 0, n = 0;
+      // Box-filter rather than point-sample: taking every Nth pixel from a
+      // 160-wide buffer discards 96% of it, and a fruit two pixels across
+      // vanishes between samples.
       for (let j = (y * sy) | 0; j < ((y + 1) * sy) | 0; j++) {
         for (let i = (x * sx) | 0; i < ((x + 1) * sx) | 0; i++) {
           const o = (j * VW + i) * 4;
@@ -772,19 +779,22 @@ function downsampleForBrain() {
           b += visionImage.data[o + 2]; n++;
         }
       }
-      // Luma, not a flat mean: red fruit against green grass is the single most
-      // important distinction in this world, and averaging RGB equally makes
-      // them nearly the same number.
-      // CENTRED on zero, not 0..1.
+      const idx = y * BW + x;
+      if (!n) { brainInput[idx] = 0; brainInput[plane + idx] = 0; continue; }
+      r /= n * 255; g /= n * 255; b /= n * 255;
+      // COLOUR OPPONENCY, not luminance.
       //
-      // Xavier weight scaling assumes zero-mean inputs. Luma is all positive,
-      // so 768 pixels every one of which pushes the same direction summed to
-      // ~11 before tanh — and 26 of 32 hidden units pinned at ±1. A saturated
-      // layer cannot discriminate anything and the panel is a wall of colour.
-      // Subtracting 0.5 makes bright and dark pull opposite ways, which is what
-      // the initialisation was designed for.
-      brainInput[y * BW + x] = n
-        ? (0.30 * r + 0.59 * g + 0.11 * b) / (n * 255) - 0.5 : 0;
+      // Greyscale was a real bug, not a simplification. Red fruit (214,72,62)
+      // and green grass (92,138,72) have luma 0.445 and 0.459 — separated by
+      // 0.0135, which is indistinguishable from noise. The single most
+      // important object in this world was invisible to the creature looking
+      // for it, and no amount of evolution finds what the senses do not carry.
+      //
+      // Two opponent channels fix it, and they are what a biological retina
+      // actually computes: red-vs-green separates fruit from grass by 0.74
+      // (55x better), blue-vs-yellow separates water from everything.
+      brainInput[idx] = r - g;
+      brainInput[plane + idx] = b - (r + g) * 0.5;
     }
   }
   return brainInput;

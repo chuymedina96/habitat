@@ -23,3 +23,6 @@ node shim.mjs
 # Mechanics, not syntax. A module that loads perfectly into a world where
 # nothing can eat or drink is still broken.
 node ../alive_test.mjs
+
+# Perception. A world it cannot see is a world it cannot learn.
+node ../vision_test.mjs
