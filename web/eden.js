@@ -1048,7 +1048,24 @@ const ears = new Ears((word, said) => {
   if (word === "no" || word === "dont") crew[focus].brain.reinforce(-1);
   flash(word || "?");
   converse(said, crew[focus], word);
-});
+}, (status) => { micStatus = status; micStatusAt = performance.now(); });
+
+let micStatus = "", micStatusAt = 0;
+
+// A text box, wired to exactly the same path speech uses. Whatever you type is
+// interpreted, reaches the network as input neurons, and gets a reply — so the
+// feature never depends on a microphone permission.
+{
+  const box = document.getElementById("sayto");
+  box.addEventListener("keydown", (e) => {
+    e.stopPropagation();                 // don't let WASD steer while typing
+    if (e.key === "Enter" && box.value.trim()) {
+      ears.say(box.value);
+      box.value = "";
+    }
+  });
+  box.addEventListener("keyup", (e) => e.stopPropagation());
+}
 
 let flashMsg = "", flashAt = 0;
 function flash(w) { flashMsg = w; flashAt = performance.now(); }
@@ -1203,7 +1220,9 @@ function updateHud(c, fwd, turn, eat) {
     `${turbo ? " · ×8" : ""}`;
   const hearing = document.getElementById("hearing");
   const recent = performance.now() - flashAt < 2200;
-  hearing.textContent = ears.unsupported ? "voice unsupported in this browser"
+  const freshStatus = performance.now() - micStatusAt < 6000;
+  hearing.textContent = (ears.error && freshStatus) ? ears.error
+    : ears.unsupported ? "no speech in this browser — type below instead"
     : !ears.listening ? "press M to listen"
     : recent ? `"${ears.lastWord?.said || flashMsg}" → ${flashMsg}`
     : ears.lastMiss ? `"${ears.lastMiss}" → not a signal it knows`

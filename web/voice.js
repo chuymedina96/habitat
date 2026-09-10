@@ -15,7 +15,9 @@
 import { WORDS } from "./brain.js";
 
 export class Ears {
-  constructor(onWord) {
+  constructor(onWord, onStatus) {
+    this.onStatus = onStatus;
+    this.error = null;
     this.heard = new Float32Array(WORDS.length);
     this.lastWord = null;
     this.listening = false;
@@ -28,6 +30,26 @@ export class Ears {
     this.rec.continuous = true;
     this.rec.interimResults = false;
     this.rec.lang = "en-US";
+    // Every failure mode was silent. Press M, nothing happens, no explanation —
+    // which is indistinguishable from the feature not existing. Speech
+    // recognition fails for a handful of mundane reasons and the user can fix
+    // most of them, but only if told which one it was.
+    this.rec.onerror = (e) => {
+      this.listening = false;
+      this.error = {
+        "not-allowed": "microphone blocked — allow it in the address bar",
+        "service-not-allowed": "microphone blocked by the browser",
+        "no-speech": "didn't catch that — try again",
+        "audio-capture": "no microphone found",
+        "network": "speech needs a network connection",
+        "aborted": "listening stopped",
+      }[e.error] || `speech error: ${e.error}`;
+      // no-speech is routine, not a failure — keep listening through it.
+      if (e.error === "no-speech") { this.listening = true; return; }
+      this.onStatus?.(this.error);
+    };
+    this.rec.onstart = () => { this.error = null; this.onStatus?.("listening…"); };
+
     this.rec.onresult = (e) => {
       const said = e.results[e.results.length - 1][0].transcript.toLowerCase();
       this.lastSaid = said;
@@ -90,10 +112,29 @@ export class Ears {
   }
 
   toggle() {
-    if (this.unsupported) return false;
+    if (this.unsupported) {
+      this.error = "this browser has no speech recognition — type instead";
+      this.onStatus?.(this.error);
+      return false;
+    }
     this.listening = !this.listening;
-    try { this.listening ? this.rec.start() : this.rec.stop(); } catch {}
+    try {
+      this.listening ? this.rec.start() : this.rec.stop();
+    } catch (e) {
+      // start() throws if already started; harmless, but a real failure here
+      // used to vanish.
+      this.error = String(e.message || e).slice(0, 80);
+      this.onStatus?.(this.error);
+    }
     return this.listening;
+  }
+
+  // Typing is the path that always works. Speech recognition needs a
+  // permission, a network round trip and a browser that supports it; a text
+  // box needs none of those, and "I cannot talk to them" should never be true.
+  say(text) {
+    const t = (text || "").trim();
+    if (t) this.parse(t.toLowerCase());
   }
 
   decay(dt) {
