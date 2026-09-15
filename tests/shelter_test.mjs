@@ -180,8 +180,11 @@ test("a completed stone credits both creatures", () => {
 
 test("a placed stone stays placed and stops paying", () => {
   const s = fresh();
+  // Place ALL of them, so there is no other stone to legitimately be working
+  // on. With only the first placed they would simply be nearest to the second,
+  // and earning for that is correct rather than farming.
+  for (const st of s.stones) st.placed = true;
   const st = s.stones[0];
-  st.placed = true;
   const before = st.mesh.position.clone();
   atStone(s.a, st, 1); atStone(s.b, st, 1);
   for (let i = 0; i < 200; i++) s.updateStones(0.016);
@@ -218,12 +221,50 @@ test("the edge of the shelter is where it is claimed to be", () => {
   eq(s.isSheltered(outside), false, "just outside");
 });
 
-test("stones start far from the site — moving one is a journey", () => {
+test("stones start a real walk away, but not scattered across the garden", () => {
+  // They began 17m out in three directions, which made the task undiscoverable
+  // rather than hard. The challenge is meant to be the coordination, not the
+  // search — so: far enough to be a journey, close enough to be found.
   const s = fresh();
   for (const st of s.stones) {
-    ok(st.mesh.position.distanceTo(s.SHELTER) > 10,
-       "a stone should not start within arm's reach of its slot");
+    const d = st.mesh.position.distanceTo(s.SHELTER);
+    ok(d > 4, `a stone should not start on top of its slot (${d.toFixed(1)}m)`);
+    ok(d < 16, `a stone should not start across the map (${d.toFixed(1)}m)`);
   }
+});
+
+test("the stones sit together, so finding one is finding all of them", () => {
+  const s = fresh();
+  for (const st of s.stones) {
+    const near = s.stones.some((o) =>
+      o !== st && o.mesh.position.distanceTo(st.mesh.position) < 8);
+    ok(near, "each stone should have a neighbour within sight");
+  }
+});
+
+test("pushing works on the NEAREST stone only, not every stone in range", () => {
+  // Clustering them meant a creature at one stone was in range of its
+  // neighbours, so a single push crept all three along at once and the shelter
+  // could be finished without ever walking to a second stone.
+  const s = fresh();
+  const [first, second] = s.stones;
+  // Put the second just inside range but clearly further away, and keep the
+  // pushers travelling WITH the stone they are moving — a creature that pushes
+  // a rock walks alongside it, and freezing them in place made them drift into
+  // being nearest to a different stone, which is correct behaviour and not what
+  // this test is about.
+  second.mesh.position.set(first.mesh.position.x + 4.0, 0, first.mesh.position.z);
+  const before = second.mesh.position.clone();
+  atStone(s.a, first, 1);
+  atStone(s.b, first, 1);
+  for (let i = 0; i < 120; i++) {
+    s.updateStones(0.016);
+    s.a.group.position.copy(first.mesh.position);
+    s.b.group.position.copy(first.mesh.position);
+  }
+  ok(first.mesh.position.distanceTo(before) > 0.3, "the near stone should move");
+  eq(second.mesh.position.distanceTo(before) > 0, false,
+     "a stone nobody is nearest to must not move");
 });
 
 test("the push log stays bounded", () => {

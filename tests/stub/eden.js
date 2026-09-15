@@ -861,12 +861,18 @@ function downsampleForBrain() {
 // The facts each concept unit is checked against. Never fed to the network -
 // only used afterwards to work out what a unit came to track.
 function conceptFacts(c, truth) {
+  // Order must match CONCEPTS in lexicon.js exactly. A mismatch here would not
+  // crash — it would quietly correlate every unit against the wrong fact and
+  // produce confident, meaningless labels.
   return [truth.fruit, truth.water, truth.tree,
           c.hunger > 0.6 ? 1 : 0, c.thirst > 0.6 ? 1 : 0,
           truth.heard,
           c.speed > 1.5 ? 1 : 0,
           crew.every((o) => o === c || o.group.position.distanceTo(c.group.position) > 18)
-            ? 1 : 0];
+            ? 1 : 0,
+          stoneUnderHands(c) ? 1 : 0,          // within reach of a stone
+          c.pushing > 0.25 ? 1 : 0,            // choosing to push
+          c.warmth < 0.6 ? 1 : 0];             // cold
 }
 
 function groundTruth(c) {
@@ -1429,7 +1435,7 @@ function obedienceRate() {
 // coordinating. Either they act together or the stone does not move.
 const SHELTER = new THREE.Vector3(-14, 0, 12);
 const STONE_COUNT = 3;
-const PUSH_RANGE = 3.2;          // how close you must be to have a hand on it
+const PUSH_RANGE = 4.5;          // how close you must be to have a hand on it
 const PUSH_SPEED = 1.9;          // metres per second, with both pushing
 const STONE_DONE = 1.4;          // close enough to count as placed
 const SHELTER_RADIUS = 5.0;      // inside this, the rain does not reach you
@@ -1441,11 +1447,20 @@ const stones = [];
     const a = (i / STONE_COUNT) * Math.PI * 2;
     const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.85, 0), stoneMat);
     mesh.castShadow = true; mesh.receiveShadow = true;
-    // Scattered well away from the site, so moving one is a journey that has to
-    // be coordinated rather than a nudge.
+    // Close, and all on the same side.
+    //
+    // They started 17m out in three directions, which made the task
+    // undiscoverable rather than hard: the pair spawned randomly, ended up ~20m
+    // apart, and could not even hear each other (heard 0.04, under the 0.10
+    // threshold). Two creatures that never meet cannot learn to cooperate, and
+    // no amount of fitness pressure fixes a problem they never encounter.
+    //
+    // The materials now sit together, a short walk from the site. The challenge
+    // is meant to be the COORDINATION, not the search.
+    const spread = (i - (STONE_COUNT - 1) / 2) * 3.0;
     const start = new THREE.Vector3(
-      SHELTER.x + Math.cos(a) * 17 + (Math.random() - 0.5) * 5, 0,
-      SHELTER.z + Math.sin(a) * 17 + (Math.random() - 0.5) * 5);
+      SHELTER.x + 7.5 + spread * 0.35, 0,
+      SHELTER.z + 6.0 + spread);
     start.y = groundY(start.x, start.z) + 0.8;
     mesh.position.copy(start);
     scene.add(mesh);
@@ -1502,15 +1517,34 @@ function isSheltered(pos) {
 
 const pushLog = [];              // bounded; HUD only
 
+// Which unplaced stone is this creature actually working on?
+//
+// Once the stones were clustered so the task could be found, a creature standing
+// at one was in range of its neighbours too — so a single push crept all three
+// along at once and the whole thing could be finished without ever moving to a
+// second stone. You push the one you are nearest to, which is both what a body
+// would do and what keeps the task honest.
+function stoneUnderHands(c) {
+  let best = null, bestD = PUSH_RANGE;
+  for (const st of stones) {
+    if (st.placed) continue;
+    const d = c.group.position.distanceTo(st.mesh.position);
+    if (d <= bestD) { bestD = d; best = st; }
+  }
+  return best;
+}
+
 function updateStones(dt) {
   for (const st of stones) {
     if (st.placed) continue;
-    // Who currently has a hand on this stone AND is choosing to push?
+    // Who currently has a hand on THIS stone — their nearest — and is choosing
+    // to push?
     let hands = 0;
     for (const c of crew) {
       if (!c.alive) continue;
-      if (c.group.position.distanceTo(st.mesh.position) > PUSH_RANGE) continue;
-      if (c.pushing > 0.25) { hands++; c.touchingStone = true; }
+      if (c.pushing <= 0.25) continue;
+      if (stoneUnderHands(c) !== st) continue;
+      hands++; c.touchingStone = true;
     }
     if (hands < 2) continue;                    // one pair of hands is not enough
 
@@ -1526,8 +1560,7 @@ function updateStones(dt) {
       // here is whether coordination appears at all — not whether it can be
       // gamed.
       for (const c of crew) {
-        if (c.alive && c.group.position.distanceTo(st.mesh.position) <= PUSH_RANGE
-            && c.pushing > 0.25) c.pushed += dt;
+        if (c.alive && c.pushing > 0.25 && stoneUnderHands(c) === st) c.pushed += dt;
       }
     } else {
       st.placed = true;
@@ -1690,10 +1723,22 @@ function nextGeneration() {
     c.warmth = 1; c.sheltered = false;
     c.pushing = 0; c.pushed = 0; c.stonesHome = 0;
     c.hunger = 0.3; c.thirst = 0.3; c.energy = 0.8;
-    const a = Math.random() * 6.28, r = 6 + Math.random() * 10;
-    c.group.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    // Spawn them TOGETHER, near the stones.
+    //
+    // Random placement put them ~20m apart, beyond earshot, on a map where the
+    // only cooperative task needs them within 3m of the same object at the same
+    // moment. The odds of stumbling into that were effectively zero, so
+    // selection had nothing to act on. Starting them side by side does not
+    // solve the task for them — it just means they are in a position to
+    // discover it.
+    const a = Math.random() * 6.28;
+    c.group.position.set(
+      SHELTER.x + 9 + Math.cos(a) * 2.5 + i * 1.6, 0,
+      SHELTER.z + 7 + Math.sin(a) * 2.5);
     c.group.position.y = groundY(c.group.position.x, c.group.position.z);
-    c.heading = Math.random() * 6.28;
+    // Facing the stones, so the first thing they see is the thing that matters.
+    c.heading = Math.atan2(SHELTER.x - c.group.position.x,
+                           SHELTER.z - c.group.position.z);
   });
   for (const f of fruits) f.visible = true;
 }

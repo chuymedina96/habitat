@@ -18,8 +18,18 @@
 
 // What we check each unit against. Not a menu the creature picks from: it is
 // the list of world-facts we happen to be able to measure.
+// SPEC_SHEET_TOGETHER T4 adds the last two.
+//
+// These are the only facts in this world that a signal could usefully be ABOUT,
+// because they are the only ones where telling the other creature changes what
+// happens. A creature at a stone cannot move it alone; its most valuable
+// possible act is making the other one come. If a unit's correlation with
+// `a stone` climbs across generations, a word for "stone" has evolved — which
+// is the single most interesting number this project can produce, and the whole
+// reason the shelter exists.
 export const CONCEPTS = ["fruit", "water", "the tree", "hunger",
-                        "thirst", "a voice", "moving", "alone"];
+                        "thirst", "a voice", "moving", "alone",
+                        "a stone", "pushing", "cold"];
 
 export class Lexicon {
   constructor(nUnits) {

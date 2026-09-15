@@ -26,3 +26,38 @@ console.log();
 console.log("  positive correlation found :", read[0].settled && read[0].word === "water" && read[0].r > 0 ? "YES" : "NO");
 console.log("  negative correlation found :", read[1].settled && read[1].word === "hunger" && read[1].r < 0 ? "YES" : "NO");
 console.log("  noise correctly unlabelled :", !read[2].settled ? "YES" : "NO — claimed " + read[2].word);
+
+/* ── CONCEPTS and conceptFacts must stay aligned ───────────────────── */
+// A length mismatch here would not crash. It would quietly correlate every unit
+// against the WRONG fact and hand back confident, meaningless labels — a
+// vocabulary that looks discovered and is noise. Cheap to pin, expensive to
+// notice any other way.
+{
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const { dirname, join } = await import("node:path");
+  const here = dirname(fileURLToPath(import.meta.url));
+  const src = readFileSync(join(here, "..", "web", "eden.js"), "utf8");
+  const body = src.slice(src.indexOf("function conceptFacts"));
+  const fn = body.slice(0, body.indexOf("\n}") + 2);
+  const inner = fn.slice(fn.indexOf("return [") + 8, fn.lastIndexOf("]"));
+
+  // Split on top-level commas, then DISCARD empty segments. Counting commas
+  // alone said 11 even after a fact was deleted, because the trailing comma
+  // survived — a check that cannot fail is not a check, so this was caught by
+  // mutating the source and finding the test still passed.
+  const parts = [];
+  let depth = 0, cur = "";
+  for (const ch of inner) {
+    if ("([".includes(ch)) depth++;
+    else if (")]".includes(ch)) depth--;
+    if (ch === "," && depth === 0) { parts.push(cur); cur = ""; }
+    else cur += ch;
+  }
+  parts.push(cur);
+  const items = parts.filter((t) => t.replace(/\/\/.*$/gm, "").trim()).length;
+  const label = (n, want) => console.log(
+    `  ${n === want ? "ok  " : "FAIL"}  conceptFacts returns ${n}, CONCEPTS has ${want}`);
+  label(items, CONCEPTS.length);
+  if (items !== CONCEPTS.length) process.exitCode = 1;
+}
