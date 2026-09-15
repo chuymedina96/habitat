@@ -960,11 +960,17 @@ async function converse(said, c, signal) {
   const g = c.group.position;
   const foodNear = fruits.some((f) => f.visible && f.position.distanceTo(g) < 6);
   const waterNear = pools.some((p) => p.position.distanceTo(g) < 8);
+  // Give it what it is actually trying to do. Without this the reply could only
+  // ever be about the scenery, because the scenery was all it was told.
+  const mine = c === plannedCreature() ? planner.plan : null;
   const d = await ask("converse", {
     said, signal,
     hunger: c.hunger, thirst: c.thirst, view: viewSummary(),
     foodNear, waterNear, moving: c.speed > 1.2,
     lit: litCount(c),
+    goal: mine?.goal || "", why: mine?.why || "",
+    recent: c === plannedCreature()
+      ? planner.history.slice(-3).map((h) => h.goal).join(" → ") : "",
   });
   if (seq !== replySeq) return;            // superseded by something newer
   reply = !d ? (mindStatusLine() || "…")
@@ -1249,9 +1255,13 @@ async function exchange() {
   lastExchangeSig = sig;
   const d = await ask("dialogue", {
     a: { name: a.name, hunger: a.hunger, thirst: a.thirst, view: viewSummary(),
-         unit: A.unit, strength: A.strength, word: mA.word, r: mA.r, lit: litCount(a) },
+         unit: A.unit, strength: A.strength, word: mA.word, r: mA.r, lit: litCount(a),
+         goal: a === plannedCreature() ? planner.plan?.goal || "" : "",
+         why: a === plannedCreature() ? planner.plan?.why || "" : "" },
     b: { name: b.name, hunger: b.hunger, thirst: b.thirst, view: viewSummary(),
-         unit: B.unit, strength: B.strength, word: mB.word, r: mB.r, lit: litCount(b) },
+         unit: B.unit, strength: B.strength, word: mB.word, r: mB.r, lit: litCount(b),
+         goal: b === plannedCreature() ? planner.plan?.goal || "" : "",
+         why: b === plannedCreature() ? planner.plan?.why || "" : "" },
     heardByA, heardByB,
   });
   if (!d?.text) return;

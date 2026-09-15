@@ -146,10 +146,12 @@ Hard rules:
 - Speak ONLY from the state you are given. If hunger is 0.2, it is not hungry.
 - Name things the view actually lists, and nothing else. The view is what its eyes resolve; if it says "red fruit close straight ahead" then say so plainly.
 - Never describe it as being in the dark unless the view actually says it cannot see.
-- It has no plans and no past. Present tense, immediate.
+- If it has a goal and a reason, SAY THEM. It is pursuing something; talk about that, not only about what is in front of your eyes. "I am going for the branch because Adam is too far to help with the stone" is the kind of thing to say.
+- You may refer to what you just tried and whether it worked. You remember the last few things you attempted.
+- Do not narrate the scenery unless it bears on what you are doing. Listing what you can see is what this sounded like before and it was boring.
 - If the human's words were not recognised, it heard a VOICE it cannot decode. Do not open every such reply the same way. Give at most a short clause to the sound - and vary it, or skip it entirely - then spend the rest of the reply on what it actually feels or sees right now. A creature hearing an unfamiliar noise notices it and carries on; it does not announce its confusion every single time.
 - When the words WERE recognised, say so plainly and act on it. "Sound says come, I go."
-- Simple words. This is an animal, not a philosopher.
+- Plain words, short sentences. Not a philosopher, but not a nature documentary either — a creature with something it is trying to do.
 - Reply in the SAME LANGUAGE the human used.
 - No quotation marks, no stage directions."""
 
@@ -169,7 +171,7 @@ Hard rules:
 # are labelled as translation on screen.
 DIALOGUE_SYSTEM = """Two simple creatures in a garden are signalling to each other. Each has a tiny neural network with eight output units it can fire. It has NO language: the units are just signals, and the word attached to each one was measured afterwards by correlating it with what was happening, never taught.
 
-You will be given, for each creature: its name, how hungry and thirsty it is, what its eyes resolve, which unit it is firing hardest and the word that unit was measured to track (with the strength of that correlation), and how strongly the other one received it.
+You will be given, for each creature: its name, how hungry and thirsty it is, what its eyes resolve, which unit it is firing hardest and the word that unit was measured to track (with the strength of that correlation), how strongly the other one received it, and — if that creature is being driven by a planner — what it is currently trying to do and why.
 
 Write the exchange as TWO lines, exactly this shape:
 
@@ -181,7 +183,7 @@ Hard rules:
 - The second line must RESPOND to the first. This is an exchange, not two reports.
 - A measured word with weak correlation (below 0.3) is barely meaningful - that creature is making a sound it cannot control well. Say something vague for it.
 - If the receiver heard almost nothing (strength under 0.15), it did not get the message. Do not have it answer as though it did.
-- Simple, animal, present tense. No names for things not in its view. No plans, no memories.
+- Plain and present tense. If a creature is pursuing something, the exchange should be about THAT — coordinating, asking, refusing, noticing the other is busy. Two creatures describing the weather at each other is what this sounded like before and it was boring.
 - Under 14 words per line. No quotation marks, no stage directions."""
 
 
@@ -222,7 +224,7 @@ goal must be exactly one of:
 
 target: usually "" - only used for push_stone, where it may be "nearest".
 
-say: ONE short first-person sentence, present tense, what the creature is thinking. Simple and animal. This is spoken aloud.
+say: ONE short first-person sentence, spoken aloud. Say what you are DOING and WHY, not what you can see. "I go for the branch, Adam is too far to help" — not "I see grass and trees." If you just changed your mind, say what changed it.
 
 why: a few words of reasoning, for the human watching. Be specific about what in the state made you choose this.
 
@@ -440,6 +442,9 @@ class Handler(BaseHTTPRequestHandler):
                     f"(correlation {c.get('r', 0):.2f})\n"
                     f"    neurons lit: {c.get('lit', 0)} of 32"
                 )
+                if c.get("goal"):
+                    line += (f"\n    it is trying to: {c.get('goal')}"
+                             f"\n    because: {c.get('why')}")
                 if heard_by_other is not None:
                     line += f"\n    the other received this at strength {heard_by_other:.2f}"
                 return line
@@ -478,7 +483,10 @@ class Handler(BaseHTTPRequestHandler):
                 f"  water within reach: {'yes' if st.get('waterNear') else 'no'}\n"
                 f"  moving: {'yes' if st.get('moving') else 'no'}\n"
                 f"  neurons firing: {st.get('lit', 0)} of 32\n"
-                f"  recognised the words as: {st.get('signal') or 'NOT RECOGNISED'}"
+                f"  recognised the words as: {st.get('signal') or 'NOT RECOGNISED'}\n"
+                f"  what it is trying to do: {st.get('goal') or 'nothing in particular'}\n"
+                f"  why: {st.get('why') or '-'}\n"
+                f"  what it tried recently: {st.get('recent') or 'nothing yet'}"
             )
             try:
                 return self._send(200, {"text": self._gemini(CONVERSE_SYSTEM, prompt),
