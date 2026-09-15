@@ -111,7 +111,7 @@ export class Planner {
       said: said || "",
       lastGoal: this.plan?.goal ?? "",
       recent: this.history.slice(-3),
-    });
+    }, undefined, c.name);          // its own throttle lane
     this.thinking = false;
 
     // Only consume what was said once a plan actually came back, so a

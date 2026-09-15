@@ -83,9 +83,11 @@ function noteResult(d) {
  * @param {string} kind     interpret | converse | dialogue | narrate
  * @param {object} payload  sent as JSON
  * @param {string} [cacheKey] stable identity for dedupe; defaults to the body
+ * @param {string} [lane] independent throttle bucket — two creatures planning
+ *   should not share one timer, or each gets half the rate.
  * @returns {Promise<object|null>} null when throttled or unreachable
  */
-export async function ask(kind, payload, cacheKey) {
+export async function ask(kind, payload, cacheKey, lane = "") {
   const path = PATH[kind];
   if (!path) throw new Error(`unknown mind request: ${kind}`);
 
@@ -98,9 +100,10 @@ export async function ask(kind, payload, cacheKey) {
 
   const gap = THROTTLE[kind] ?? 0;
   if (gap) {
+    const bucket = lane ? `${kind}:${lane}` : kind;
     const now = performance.now();
-    if (now - (lastAt.get(kind) ?? -Infinity) < gap) return null;
-    lastAt.set(kind, now);
+    if (now - (lastAt.get(bucket) ?? -Infinity) < gap) return null;
+    lastAt.set(bucket, now);
   }
 
   const p = (async () => {

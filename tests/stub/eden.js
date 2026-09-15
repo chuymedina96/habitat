@@ -731,7 +731,13 @@ class Creature {
 const adam = new Creature("Adam", -6, 6, 0xc9915f, 0x6f5638, 0x1f1810);
 const eve  = new Creature("Eve",   6, -5, 0xd9a679, 0x6d4f72, 0x3a2418);
 const crew = [adam, eve];
-let focus = 0, driving = true, firstPerson = false, turbo = false;
+// driving defaults to FALSE now.
+//
+// It defaulted to true, which meant you were always holding Adam — so only Eve
+// was ever planned, and the one cooperative act in this world needs two. The
+// default should be the thing worth watching (both of them living), with taking
+// control an explicit choice. E still grabs the wheel.
+let focus = 0, driving = false, firstPerson = false, turbo = false;
 
 // ── thinking ─────────────────────────────────────────────────────────────
 // Channel gains, because 864 pixels shout down everything else.
@@ -963,15 +969,15 @@ async function converse(said, c, signal) {
   const waterNear = pools.some((p) => p.position.distanceTo(g) < 8);
   // Give it what it is actually trying to do. Without this the reply could only
   // ever be about the scenery, because the scenery was all it was told.
-  const mine = c === plannedCreature() ? planner.plan : null;
+  const mine = isPlanned(c) ? plannerFor(c)?.plan : null;
   const d = await ask("converse", {
     said, signal,
     hunger: c.hunger, thirst: c.thirst, view: viewSummary(),
     foodNear, waterNear, moving: c.speed > 1.2,
     lit: litCount(c),
     goal: mine?.goal || "", why: mine?.why || "",
-    recent: c === plannedCreature()
-      ? planner.history.slice(-3).map((h) => h.goal).join(" → ") : "",
+    recent: isPlanned(c)
+      ? (plannerFor(c)?.history ?? []).slice(-3).map((h) => h.goal).join(" → ") : "",
   });
   if (seq !== replySeq) return;            // superseded by something newer
   reply = !d ? (mindStatusLine() || "…")
@@ -1257,12 +1263,12 @@ async function exchange() {
   const d = await ask("dialogue", {
     a: { name: a.name, hunger: a.hunger, thirst: a.thirst, view: viewSummary(),
          unit: A.unit, strength: A.strength, word: mA.word, r: mA.r, lit: litCount(a),
-         goal: a === plannedCreature() ? planner.plan?.goal || "" : "",
-         why: a === plannedCreature() ? planner.plan?.why || "" : "" },
+         goal: isPlanned(a) ? plannerFor(a)?.plan?.goal || "" : "",
+         why: isPlanned(a) ? plannerFor(a)?.plan?.why || "" : "" },
     b: { name: b.name, hunger: b.hunger, thirst: b.thirst, view: viewSummary(),
          unit: B.unit, strength: B.strength, word: mB.word, r: mB.r, lit: litCount(b),
-         goal: b === plannedCreature() ? planner.plan?.goal || "" : "",
-         why: b === plannedCreature() ? planner.plan?.why || "" : "" },
+         goal: isPlanned(b) ? plannerFor(b)?.plan?.goal || "" : "",
+         why: isPlanned(b) ? plannerFor(b)?.plan?.why || "" : "" },
     heardByA, heardByB,
   });
   if (!d?.text) return;
@@ -1935,7 +1941,20 @@ const world = {
     p.position.distanceTo(c.group.position) < 18),
 };
 
-const planner = new Planner(world);
+// One planner per creature.
+//
+// There was one, driving one, and the other stayed a reflex network that had
+// never evolved anything useful. That made push_stone — the only cooperative
+// act in the world — structurally impossible: the planned creature could decide
+// to cooperate all it liked, and there was never anybody on the other end. The
+// side-by-side comparison was my idea and it was quietly preventing the thing
+// this whole feature exists for.
+//
+// Both are planned now. `O` still drops them both back to reflex, which is the
+// comparison worth keeping — the honest one is "watch them build, then turn the
+// planner off and watch them stop".
+const planners = new Map(crew.map((c) => [c, new Planner(world)]));
+const plannerFor = (c) => planners.get(c);
 let plannerOn = true;
 // Who last had the wheel, so a change is announced rather than inferred. The
 // planner being silently blocked cost a whole session of "it says it is
@@ -1954,13 +1973,10 @@ let plannedIdx = 0;              // which creature the planner drives
 //
 // Asking for a fixed index was the mistake. What is actually wanted is "the one
 // the human is not holding", which cannot fall out of sync with `driving`.
-const plannedCreature = () => {
-  if (!plannerOn) return null;
-  const human = driving ? crew[focus] : null;
-  const pick = crew[plannedIdx];
-  if (pick !== human) return pick;
-  return crew.find((c) => c !== human) ?? null;    // hand the planner the other one
-};
+// Every creature you are not personally holding.
+const isPlanned = (c) => plannerOn && !(driving && c === crew[focus]);
+// Kept for the panels, which show one at a time.
+const plannedCreature = () => crew.find(isPlanned) ?? null;
 
 // ── evolution ────────────────────────────────────────────────────────────
 // Neuroevolution with ELITISM. The 2D build lost this and fitness collapsed
@@ -2073,7 +2089,8 @@ const ears = new Ears((word, said) => {
   // entire reason this layer exists.
   logEvent("voice", `you said "${said}"`,
            word ? `reflex net hears "${word}"` : "no signal the reflex net knows");
-  if (plannerOn) planner.heard(said);
+  // Whoever you are looking at is who you are talking to.
+  if (plannerOn) plannerFor(crew[focus])?.heard(said);
   converse(said, crew[focus], word);
 }, (status) => { micStatus = status; micStatusAt = performance.now(); });
 
@@ -2102,7 +2119,8 @@ const keys = {};
 addEventListener("keydown", (e) => {
   keys[e.code] = true;
   if (e.code === "KeyC") firstPerson = !firstPerson;
-  if (e.code === "KeyE") driving = !driving;
+  if (e.code === "KeyE") { driving = !driving;
+    flash(driving ? `you drive ${crew[focus].name}` : "both planned"); }
   if (e.code === "KeyM") ears.toggle();
   if (e.code === "KeyT") turbo = !turbo;
   if (e.code === "KeyL") narrating = !narrating;
@@ -2113,9 +2131,9 @@ addEventListener("keydown", (e) => {
     const c = crew[focus];
     if (c.carrying) tryDrop(c); else if (!tryPickUp(c)) flash("nothing in reach");
   }
-  if (e.code === "KeyP") { plannedIdx = (plannedIdx + 1) % crew.length;
-    planner.plan = null; planner.lastSig = "";
-    flash(`planner drives ${crew[plannedIdx].name}`); }
+  if (e.code === "KeyP") {           // force a fresh decision for everyone
+    for (const pn of planners.values()) { pn.plan = null; pn.lastSig = ""; }
+    flash("re-planning"); }
   if (e.code === "KeyK") {
     // Copy the whole run to the clipboard. The panel is for watching; reading a
     // long session properly means getting it out of the browser.
@@ -2125,7 +2143,8 @@ addEventListener("keydown", (e) => {
     console.log(logAsText());
   }
   if (e.code === "KeyJ") { clearLog(); flash("log cleared"); }
-  if (e.code === "KeyO") { plannerOn = !plannerOn; planner.lastSig = "";
+  if (e.code === "KeyO") { plannerOn = !plannerOn;
+    for (const pn of planners.values()) pn.lastSig = "";
     flash(plannerOn ? "planner ON" : "planner OFF — reflex only"); }
   if (e.code === "KeyB") { muted = !muted;
     if (muted) window.speechSynthesis?.cancel();
@@ -2268,20 +2287,22 @@ function updateHud(c, fwd, turn, eat) {
     if (!plannerOn) {
       pl.textContent = "off — both creatures on reflex only (O to turn on)";
       pl.style.color = "#5f6f78";
-    } else if (planner.status) {
-      pl.textContent = planner.status;
+    } else if (plannerFor(crew[focus])?.status) {
+      pl.textContent = plannerFor(crew[focus]).status;
       pl.style.color = "#c48a7f";
-    } else if (planner.plan) {
-      const p = planner.plan;
+    } else if (plannerFor(crew[focus])?.plan) {
+      const p = plannerFor(crew[focus]).plan;
+      const who2 = crew[focus];
       pl.textContent =
-        `DRIVING ${who?.name} — ${p.goal.toUpperCase()}`
+        `${isPlanned(who2) ? "DRIVING" : "(you hold)"} ${who2.name} — ${p.goal.toUpperCase()}`
         + `${p.invented ? ` (invented "${p.invented}")` : ""}\n`
         + `"${p.say}"\n${p.why}`
-        + (who?.reflexWanted ? `\nits reflex net wanted: ${who.reflexWanted}` : "")
-        + (planner.thinking ? "\nthinking…" : "");
+        + (who2.reflexWanted ? `\nits reflex net wanted: ${who2.reflexWanted}` : "")
+        + (plannerFor(who2).thinking ? "\nthinking…" : "");
       pl.style.color = "#cfe0d4";
     } else {
-      pl.textContent = planner.thinking ? "thinking…" : "waiting for a first plan…";
+      pl.textContent = plannerFor(crew[focus])?.thinking
+        ? "thinking…" : "waiting for a first plan…";
       pl.style.color = "#8fa896";
     }
   }
@@ -2425,10 +2446,11 @@ function tick() {
     // that is the whole demo. On the planned creature they are simply not the
     // ones moving the legs, so you can watch a 32-unit net and a planner want
     // different things in the same body.
-    const planned = c === plannedCreature() && c.alive;
+    const planned = isPlanned(c) && c.alive;
+    const planner = plannerFor(c);
     if (c === crew[0]) {
       const who = plannerOn
-        ? `${plannedCreature()?.name ?? "nobody"} (planner)`
+        ? `${crew.filter(isPlanned).map((x) => x.name).join(" + ") || "nobody"} (planner)`
           + (driving ? ` · you drive ${crew[focus].name}` : "")
         : "reflex nets only";
       if (who !== lastDriver) {
