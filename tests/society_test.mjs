@@ -29,8 +29,15 @@ function load() {
   const oFrom = src.indexOf("const OBEY_WINDOW_MS");
   // End at the weather section, not at evolution: the rain code sits between
   // them and pulls in three.js, which this test has no business constructing.
-  let oTo = src.indexOf("// ── weather ──");
-  if (oTo < 0) oTo = src.indexOf("// ── evolution ──");
+  // End at whichever section comes first after obedience. New world features
+  // (shelter, weather) keep getting inserted here, and each one pulled three.js
+  // into a test that has no business constructing it.
+  let oTo = Infinity;
+  for (const marker of ["// ── shelter:", "// ── weather ──", "// ── evolution ──"]) {
+    const i = src.indexOf(marker);
+    if (i > oFrom && i < oTo) oTo = i;
+  }
+  if (!Number.isFinite(oTo)) oTo = -1;
   if (oFrom < 0 || oTo < 0 || oTo < oFrom) throw new Error("obedience block not found");
 
   let clock = 0;
