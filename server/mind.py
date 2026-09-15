@@ -46,7 +46,12 @@ BASE = os.environ.get(
 # completions path. Accept either rather than failing with a 404 they cannot
 # read.
 URL = BASE if BASE.endswith("/chat/completions") else f"{BASE}/chat/completions"
-DEFAULT_MODEL = "gpt-5" if "openai.com" in BASE else "gemini-3.6-flash"
+# gemini-3.6-flash was the default and it is the reason talking to them never
+# worked: its free tier allows 20 requests PER DAY, which one conversation
+# spends in about a minute. The flash-lite tier on the same key has a far larger
+# free allowance and answered 10 of 10 where 3.6-flash managed 3 of 8. The
+# writing is terser, which suits a creature with no language anyway.
+DEFAULT_MODEL = "gpt-5" if "openai.com" in BASE else "gemini-3.1-flash-lite"
 MODEL = os.environ.get("MIND_MODEL", DEFAULT_MODEL)
 
 # The instruction that keeps this honest. The model is TRANSLATING a readout,
