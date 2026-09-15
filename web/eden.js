@@ -2032,6 +2032,57 @@ const isPlanned = (c) => plannerOn && !(driving && c === crew[focus]);
 // Kept for the panels, which show one at a time.
 const plannedCreature = () => crew.find(isPlanned) ?? null;
 
+// ── the conversation between them ────────────────────────────────────────
+// They had a channel and nothing to put on it: a creature only spoke when its
+// PLAN changed, which is every nine to thirty seconds. That is announcements,
+// not talking.
+//
+// This is a proper turn-taking loop. Whoever has not spoken most recently takes
+// the next turn, they alternate, and each line goes into the other's planner
+// inbox — so what is said actually changes what gets done, rather than being
+// narration laid over decisions taken separately.
+const conversation = [];          // ["Adam: ...", "Eve: ..."] — bounded
+let talkTurn = 0;                 // whose turn it is
+let talking = false;
+
+async function converseBetween() {
+  if (!plannerOn || talking) return;
+  const pair = crew.filter((c) => c.alive);
+  if (pair.length < 2) return;
+  // Out of earshot is silence, not a conversation across the garden.
+  if (pair[0].group.position.distanceTo(pair[1].group.position) > 22) return;
+
+  const speaker = pair[talkTurn % pair.length];
+  const other = pair.find((c) => c !== speaker);
+  if (!isPlanned(speaker)) return;             // you are holding this one
+
+  const pn = plannerFor(speaker);
+  talking = true;
+  const d = await ask("talk", {
+    name: speaker.name, otherName: other.name,
+    otherDist: `${speaker.group.position.distanceTo(other.group.position).toFixed(0)}m`,
+    otherDoing: world.otherDoing(speaker),
+    goal: pn?.plan?.goal || "", why: pn?.plan?.why || "",
+    hunger: speaker.hunger, thirst: speaker.thirst, warmth: speaker.warmth,
+    raining: wet > 0.4,
+    stonesPlaced: stonesPlaced(), stoneCount: STONE_COUNT,
+    pileCount: pile.count, branchesNeeded: BRANCHES_NEEDED,
+    conversation: conversation.slice(-6),
+  }, undefined, speaker.name);
+  talking = false;
+  if (!d?.text) return;
+
+  const line = d.text.trim().replace(/^["']|["']$/g, "");
+  conversation.push(`${speaker.name}: ${line}`);
+  if (conversation.length > 24) conversation.shift();
+  talkTurn++;
+
+  // Into the listener's planner, so the words can change what gets done.
+  plannerFor(other)?.heardFrom(speaker.name, line);
+  logEvent("signal", `${speaker.name} → ${other.name}: "${line}"`);
+  if (!muted) sayOutLoud(line, speaker);
+}
+
 // ── evolution ────────────────────────────────────────────────────────────
 // Neuroevolution with ELITISM. The 2D build lost this and fitness collapsed
 // from 3480 back to 465 because both children were mutated and the champion was
@@ -2316,81 +2367,26 @@ function updateHud(c, fwd, turn, eat) {
   narrate(c, lw);
   // Throttled inside the client (one call per 2.5s max), so calling it every
   // HUD tick costs a map lookup and a comparison, not a request.
+  converseBetween();     // throttled inside
   exchange();
   judgeObedience();     // O(1); resolves at most one open command
 
   const dl = document.getElementById("dialogue");
   if (dl) {
-    const fresh = performance.now() - dialogueAt < 14000;
-    dl.textContent = dialogue.length && fresh ? dialogue.join("\n")
-      : (crew.length > 1 ? "waiting for them to signal each other…" : "");
-    dl.style.color = fresh ? "#cfe0d4" : "#5f6f78";
     const df = document.getElementById("dialogue-from");
-    if (df) df.textContent = dialogue.length && fresh ? dialogueFrom : "";
-  }
-
-  // The two economies, shown as numbers. Without these you cannot tell whether
-  // signalling or obedience is actually being learned, which is the only
-  // question that matters here.
-  // Cheap: renderLog only touches the DOM when something was actually added.
-  renderLog(document.getElementById("eventlog"));
-
-  const pl = document.getElementById("planner");
-  if (pl) {
-    const who = plannedCreature();
-    if (!plannerOn) {
-      pl.textContent = "off — both creatures on reflex only (O to turn on)";
-      pl.style.color = "#5f6f78";
-    } else if (plannerFor(crew[focus])?.status) {
-      pl.textContent = plannerFor(crew[focus]).status;
-      pl.style.color = "#c48a7f";
-    } else if (plannerFor(crew[focus])?.plan) {
-      const p = plannerFor(crew[focus]).plan;
-      const who2 = crew[focus];
-      pl.textContent =
-        `${isPlanned(who2) ? "DRIVING" : "(you hold)"} ${who2.name} — ${p.goal.toUpperCase()}`
-        + `${p.invented ? ` (invented "${p.invented}")` : ""}\n`
-        + `"${p.say}"\n${p.why}`
-        + (who2.reflexWanted ? `\nits reflex net wanted: ${who2.reflexWanted}` : "")
-        + (plannerFor(who2).thinking ? "\nthinking…" : "");
-      pl.style.color = "#cfe0d4";
+    if (conversation.length) {
+      // What they actually said to each other. The measured-signal translation
+      // is still shown underneath, but this is the real transcript.
+      dl.textContent = conversation.slice(-6).join("\n");
+      dl.style.color = "#cfe0d4";
+      if (df) df.textContent = talking ? "…thinking of a reply" : dialogueFrom;
     } else {
-      pl.textContent = plannerFor(crew[focus])?.thinking
-        ? "thinking…" : "waiting for a first plan…";
-      pl.style.color = "#8fa896";
+      const fresh = performance.now() - dialogueAt < 14000;
+      dl.textContent = dialogue.length && fresh ? dialogue.join("\n")
+        : (crew.length > 1 ? "waiting for them to speak…" : "");
+      dl.style.color = fresh ? "#cfe0d4" : "#5f6f78";
+      if (df) df.textContent = dialogue.length && fresh ? dialogueFrom : "";
     }
-  }
-
-  const sh = document.getElementById("shelter");
-  if (sh) {
-    const n = stonesPlaced();
-    const bar = "█".repeat(n) + "░".repeat(STONE_COUNT - n);
-    const raining = wet > 0.4;
-    sh.textContent =
-      `shelter ${bar} ${n}/${STONE_COUNT}`
-      + (n === STONE_COUNT ? " — finished" : " — a stone moves only when BOTH push")
-      + `\nbranch pile ${"▮".repeat(pile.count)}${"▯".repeat(BRANCH_COUNT - pile.count)}`
-      + ` ${pile.count}/${BRANCH_COUNT} — one creature can carry a branch alone`
-      + `\n${raining ? "RAINING" : "dry"}  ·  `
-      + crew.map((c) => `${c.name} warmth ${(c.warmth * 100).toFixed(0)}%`
-          + (c.sheltered ? " (sheltered)" : "")
-          + (c.pushing > 0.25 ? " pushing" : "")
-          + (c.carrying ? " carrying" : "")).join("   ");
-    sh.style.color = raining && stonesPlaced() < STONE_COUNT ? "#c4a97f" : "#8fa896";
-  }
-
-  const sc = document.getElementById("society");
-  if (sc) {
-    const rate = obedienceRate();
-    const recent = helpLog.slice(-3).map((h) =>
-      `${h.who} → ${h.to} (${h.kind})`).join(" · ");
-    sc.textContent =
-      `helped: ${crew.map((c) => `${c.name} ${c.helped}`).join("  ")}`
-      + `   ·   pushed together: ${crew[0].pushed.toFixed(1)}s`
-      + `   ·   obeyed: ${crew.map((c) => `${c.name} ${c.obeyed}/${c.commands}`).join("  ")}`
-      + (rate === null ? "   ·   obedience: not enough commands yet"
-                       : `   ·   obedience: ${(rate * 100).toFixed(0)}% of last ${obeyLog.length}`)
-      + (recent ? `\n${recent}` : "");
   }
 
   const rp = document.getElementById("reply");
@@ -2519,20 +2515,6 @@ function tick() {
       // One-shot world actions. Attempted rather than asserted: pick_up fails
       // if nothing is in reach, which is information the planner sees next tick
       // through `carrying` rather than something to pretend succeeded.
-      // Deliver what it just said to the OTHER creature — if it is close
-      // enough to hear. Speech carries about as far as the concept units do,
-      // because a voice you can hear from anywhere is a radio, not a voice.
-      const spoken = planner.plan?.say;
-      if (spoken && spoken !== c.lastSpokenLine) {
-        c.lastSpokenLine = spoken;
-        const other = crew.find((o) => o !== c && o.alive);
-        if (other && other.group.position.distanceTo(c.group.position) < 22) {
-          plannerFor(other)?.heardFrom(c.name, spoken);
-          logEvent("signal", `${c.name} → ${other.name}: "${spoken}"`, "heard");
-        } else if (other) {
-          logEvent("signal", `${c.name} said "${spoken}"`, "too far to be heard");
-        }
-      }
       if (act.act === "pick") tryPickUp(c);
       else if (act.act === "drop") tryDrop(c);
       for (let k = 0; k < steps; k++) c.update(dt, act.forward, act.turn, 0.9);

@@ -33,7 +33,7 @@ const CACHE_MAX = 400;
 // planner.js that refuses to re-decide an unchanged world. The floor alone
 // would burn money re-deciding the same thing every 9 seconds forever.
 const THROTTLE = { interpret: 0, converse: 0, dialogue: 14000, narrate: 8000,
-                   plan: 9000 };
+                   plan: 9000, talk: 6500 };
 
 // Which kinds are worth caching. Interpretation is a pure function of the
 // phrase — people repeat themselves constantly and paying twice is silly.
@@ -46,6 +46,7 @@ const PATH = {
   dialogue: "/dialogue",
   narrate: "/",
   plan: "/plan",
+  talk: "/talk",
 };
 
 const cache = new Map();          // key -> resolved value

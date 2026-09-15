@@ -261,6 +261,39 @@ How to think about it:
 - Distances are given with bearings. Something 3m straight ahead is reachable now; something 30m behind it is a journey."""
 
 
+# Talking, as distinct from planning.
+#
+# They had a channel but nothing to put on it: a creature only spoke when its
+# PLAN changed, which is every nine to thirty seconds. Occasional announcements
+# are not a conversation, and the conversation is the thing worth watching.
+#
+# So this is its own cheap, frequent call: one line to the other creature, given
+# what it is doing, what it needs, and the last few turns of what has actually
+# been said between them. It runs on the cheap model because holding a
+# conversation is much easier than deciding what to do, and running it on the
+# planner would triple the bill for the least consequential output.
+TALK_SYSTEM = """You are one of two creatures alive together in a garden, speaking to the other one. You are not narrating and you are not talking to a human — you are talking TO your companion, who can hear you and will answer.
+
+You will be given your own state, what you are currently trying to do, and the last few things each of you said.
+
+Say ONE short line. Under 16 words. Speak like someone who wants something, not like someone describing a landscape.
+
+What makes a line worth saying:
+- ask for help, and say what for
+- answer what they just said — agree, refuse, bargain, or ask why
+- tell them something they cannot see and would want to know
+- say what you are about to do, if it affects them
+- say how you actually are, if it matters right now
+
+What to never do:
+- do not describe the scenery. "I see grass and trees" is worthless to someone standing in the same garden.
+- do not repeat what you said last time in different words
+- do not narrate your own actions for an audience; they are right there
+- no stage directions, no quotation marks
+
+If they asked you something, answer it. If you asked them something and they answered, respond to that — do not start over."""
+
+
 class RateLimited(Exception):
     """Distinct from a real failure, so the UI can say "busy" instead of "broken"."""
 
@@ -390,6 +423,37 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not KEY:
             return self._send(503, {"error": "GEMINI_API_KEY not set"})
+
+        if self.path.rstrip("/") == "/talk":
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                st = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                return self._send(400, {"error": "bad json"})
+            convo = st.get("conversation") or []
+            prompt = (
+                f"You are {st.get('name')}. The other one is {st.get('otherName')}, "
+                f"{st.get('otherDist', '?')} away and {st.get('otherDoing', 'doing something')}.\n"
+                f"You are trying to: {st.get('goal') or 'nothing in particular'}\n"
+                f"Because: {st.get('why') or '-'}\n"
+                f"hunger {st.get('hunger', 0):.2f}  thirst {st.get('thirst', 0):.2f}  "
+                f"warmth {st.get('warmth', 1):.2f}  "
+                f"{'RAINING' if st.get('raining') else 'dry'}\n"
+                f"shelter: {st.get('stonesPlaced', 0)}/{st.get('stoneCount', 3)} stones, "
+                f"{st.get('pileCount', 0)}/{st.get('branchesNeeded', 6)} branches\n\n"
+                + ("Recent conversation:\n" + "\n".join(convo)
+                   if convo else "Neither of you has said anything yet.")
+                + f"\n\nSay one line to {st.get('otherName')}."
+            )
+            try:
+                return self._send(200, {"text": self._gemini(TALK_SYSTEM, prompt,
+                                                             max_tokens=400)})
+            except QuotaExhausted:
+                return self._send(200, {"text": "", "quota": True})
+            except RateLimited:
+                return self._send(200, {"text": "", "busy": True})
+            except Exception as e:
+                return self._send(502, {"error": str(e)[:200]})
 
         if self.path.rstrip("/") == "/plan":
             n = int(self.headers.get("Content-Length", 0))
