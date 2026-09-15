@@ -395,7 +395,11 @@ for (let i = 0; i < 26; i++) {
 // network a spoken command is just another thing in the world, with no special
 // authority. Whether it matters is something that has to be learned.
 const N_VISION = 24 * 18 * 2;   // two colour-opponent channels
-const N_NEEDS = 3;
+// hunger, thirst, energy, warmth. Warmth is new (SPEC_SHEET_TOGETHER T1) and it
+// is what makes the storm dangerous — until now rain was pure weather and cost
+// them nothing, so there was no problem in this garden that walking to an
+// object could not solve.
+const N_NEEDS = 4;
 // The other creature's concept units arrive as senses. THIS is the ambitious
 // bit (SPEC_SHEET_MIND open question 4): if Adam's unit 5 fires near water and
 // Eve evolves to move when she hears unit 5, that is a signal with a shared
@@ -410,7 +414,13 @@ const N_NEEDS = 3;
 // are heard by the OTHER creature (see below), which is the only pressure on
 // them and the only route by which they could come to mean anything.
 const N_CONCEPTS = 8;
-const N_OUT = 3 + N_CONCEPTS;
+// forward, turn, eat, PUSH — then the concept units.
+//
+// Push is a real choice the network makes, not something that happens to a
+// creature standing near a stone. It has to decide to do it, and it only pays
+// when the other one decides at the same moment (SPEC_SHEET_TOGETHER T2).
+const N_ACTIONS = 4;
+const N_OUT = N_ACTIONS + N_CONCEPTS;
 const N_SENSES = N_VISION + N_NEEDS + WORDS.length + N_CONCEPTS;
 const N_HIDDEN = 32;
 const senseBuf = new Float32Array(N_SENSES);
@@ -545,6 +555,9 @@ class Creature {
     this.probes = new ProbeSet(N_HIDDEN);
     this.age = 0; this.eaten = 0; this.drunk = 0; this.tree = false;
     this.helped = 0; this.obeyed = 0; this.commands = 0;
+    this.warmth = 1; this.sheltered = false;
+    this.pushing = 0; this.pushed = 0; this.stonesHome = 0;
+    this.touchingStone = false;
     this.treeBites = 0; this.brokeAt = null;
     // Head-height camera anchor — this is where first person looks from, so it
     // moves with the walk bob and the view feels like a body rather than a drone.
@@ -657,8 +670,25 @@ class Creature {
 
     this.hunger = Math.min(1, this.hunger + dt * 0.008);
     this.thirst = Math.min(1, this.thirst + dt * 0.010);
-    this.energy = Math.max(0, 1 - 0.5 * (this.hunger + this.thirst));
-    if (this.hunger >= 1 || this.thirst >= 1) this.alive = false;
+
+    // Warmth. Falls only while caught out in the rain; recovers otherwise.
+    //
+    // A NEED rather than damage on purpose: something the network can feel
+    // coming is something it can act on, and act on early. Instant damage just
+    // kills whoever was unlucky and teaches nothing.
+    //
+    // Standing in water while it rains is worse, which gives the drink a real
+    // cost during a storm instead of it being free.
+    this.sheltered = isSheltered(g.position);
+    const exposed = wet > 0.4 && !this.sheltered;
+    if (exposed) {
+      this.warmth = Math.max(0, this.warmth - dt * (inWater ? 0.055 : 0.032) * wet);
+    } else {
+      this.warmth = Math.min(1, this.warmth + dt * 0.020);
+    }
+
+    this.energy = Math.max(0, 1 - 0.4 * (this.hunger + this.thirst) - 0.2 * (1 - this.warmth));
+    if (this.hunger >= 1 || this.thirst >= 1 || this.warmth <= 0) this.alive = false;
   }
 
   get fitness() {
@@ -680,8 +710,12 @@ class Creature {
     //
     // `obeyed` is the other half of the same idea. A voice from outside means
     // nothing to a network until obeying it pays.
+    // `pushed` is seconds of genuine two-creature cooperation and `stonesHome`
+    // counts completed stones. Both are paid to BOTH creatures — see the note
+    // in updateStones about why splitting them would select for freeloading.
     return this.age * 2 + this.eaten * 25 + this.drunk * 25
          + this.helped * 25 + this.obeyed * 8
+         + this.pushed * 30 + this.stonesHome * 60
          - this.treeBites * TREE_PENALTY;
   }
 }
@@ -697,6 +731,11 @@ function feel(c, vision, heard, othersSaying) {
   senseBuf[N_VISION] = c.hunger;
   senseBuf[N_VISION + 1] = c.thirst;
   senseBuf[N_VISION + 2] = c.energy;
+  // Given as COLDNESS rather than warmth so it reads like the other needs:
+  // every one of these is 0 when fine and 1 when urgent, and a sense that runs
+  // the other way is the kind of inconsistency a network has to waste capacity
+  // undoing.
+  senseBuf[N_VISION + 3] = 1 - c.warmth;
   senseBuf.set(heard, N_VISION + N_NEEDS);
   // What the other one is emitting, attenuated by distance — a signal you
   // cannot hear from across the garden is one that can carry information about
@@ -1375,6 +1414,133 @@ function obedienceRate() {
   return obeyLog.filter((o) => o.ok).length / obeyLog.length;
 }
 
+// ── shelter: the first problem that needs two ────────────────────────────
+// SPEC_SHEET_TOGETHER T2.
+//
+// Everything in this garden up to now was solitary. Find fruit, find water, do
+// not starve — a creature that ignored the other one did exactly as well as one
+// that cooperated, so nothing selected for coordination and a signal had
+// nothing to be about.
+//
+// A stone moves ONLY while both creatures push it in the same tick. That single
+// rule is the feature: it cannot be brute-forced by a solitary optimiser, it has
+// a visible intermediate state, and there is no partial credit for almost
+// coordinating. Either they act together or the stone does not move.
+const SHELTER = new THREE.Vector3(-14, 0, 12);
+const STONE_COUNT = 3;
+const PUSH_RANGE = 3.2;          // how close you must be to have a hand on it
+const PUSH_SPEED = 1.9;          // metres per second, with both pushing
+const STONE_DONE = 1.4;          // close enough to count as placed
+const SHELTER_RADIUS = 5.0;      // inside this, the rain does not reach you
+
+const stones = [];
+{
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x6f6a60, roughness: 0.95 });
+  for (let i = 0; i < STONE_COUNT; i++) {
+    const a = (i / STONE_COUNT) * Math.PI * 2;
+    const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.85, 0), stoneMat);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    // Scattered well away from the site, so moving one is a journey that has to
+    // be coordinated rather than a nudge.
+    const start = new THREE.Vector3(
+      SHELTER.x + Math.cos(a) * 17 + (Math.random() - 0.5) * 5, 0,
+      SHELTER.z + Math.sin(a) * 17 + (Math.random() - 0.5) * 5);
+    start.y = groundY(start.x, start.z) + 0.8;
+    mesh.position.copy(start);
+    scene.add(mesh);
+    // Where this stone belongs once placed: a ring around the site.
+    const slot = new THREE.Vector3(
+      SHELTER.x + Math.cos(a) * 3.0, 0, SHELTER.z + Math.sin(a) * 3.0);
+    slot.y = groundY(slot.x, slot.z) + 0.8;
+    stones.push({ mesh, slot, placed: false, home: start.clone() });
+  }
+}
+
+// A faint ring so the site is findable without anything explaining it. Nothing
+// announces that stones move or that shelter helps — per the standing
+// preference, they learn the environment rather than being told about it.
+{
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(SHELTER_RADIUS - 0.15, SHELTER_RADIUS, 40),
+    new THREE.MeshBasicMaterial({ color: 0x8a7f66, transparent: true,
+                                  opacity: 0.35, side: THREE.DoubleSide }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(SHELTER.x, groundY(SHELTER.x, SHELTER.z) + 0.05, SHELTER.z);
+  scene.add(ring);
+}
+
+// The roof, revealed one third at a time as stones arrive.
+const roofPanels = [];
+{
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x7c6a4e, roughness: 0.9 });
+  for (let i = 0; i < STONE_COUNT; i++) {
+    const a = (i / STONE_COUNT) * Math.PI * 2;
+    const panel = new THREE.Mesh(new THREE.ConeGeometry(4.4, 2.2, 3), roofMat);
+    panel.position.set(SHELTER.x, groundY(SHELTER.x, SHELTER.z) + 3.0, SHELTER.z);
+    panel.rotation.y = a;
+    panel.castShadow = true;
+    panel.visible = false;
+    scene.add(panel);
+    roofPanels.push(panel);
+  }
+}
+
+function stonesPlaced() {
+  let n = 0;
+  for (const st of stones) if (st.placed) n++;
+  return n;
+}
+
+// Shelter only works once it is finished. A third of a roof keeps nobody dry,
+// and paying for partial shelter would let them stop halfway.
+function isSheltered(pos) {
+  if (stonesPlaced() < STONE_COUNT) return false;
+  const dx = pos.x - SHELTER.x, dz = pos.z - SHELTER.z;
+  return dx * dx + dz * dz < SHELTER_RADIUS * SHELTER_RADIUS;
+}
+
+const pushLog = [];              // bounded; HUD only
+
+function updateStones(dt) {
+  for (const st of stones) {
+    if (st.placed) continue;
+    // Who currently has a hand on this stone AND is choosing to push?
+    let hands = 0;
+    for (const c of crew) {
+      if (!c.alive) continue;
+      if (c.group.position.distanceTo(st.mesh.position) > PUSH_RANGE) continue;
+      if (c.pushing > 0.25) { hands++; c.touchingStone = true; }
+    }
+    if (hands < 2) continue;                    // one pair of hands is not enough
+
+    const to = st.slot.clone().sub(st.mesh.position);
+    to.y = 0;
+    const d = to.length();
+    if (d > STONE_DONE) {
+      st.mesh.position.addScaledVector(to.normalize(), Math.min(d, PUSH_SPEED * dt));
+      st.mesh.position.y = groundY(st.mesh.position.x, st.mesh.position.z) + 0.8;
+      st.mesh.rotation.x += dt * 1.4;
+      // Paid per tick of genuine cooperation, to BOTH, always. Splitting it or
+      // paying only an initiator would select for freeloading, and the question
+      // here is whether coordination appears at all — not whether it can be
+      // gamed.
+      for (const c of crew) {
+        if (c.alive && c.group.position.distanceTo(st.mesh.position) <= PUSH_RANGE
+            && c.pushing > 0.25) c.pushed += dt;
+      }
+    } else {
+      st.placed = true;
+      st.mesh.position.copy(st.slot);
+      const n = stonesPlaced();
+      roofPanels.slice(0, n).forEach((p) => { p.visible = true; });
+      for (const c of crew) if (c.alive) c.stonesHome++;
+      pushLog.push({ n, at: performance.now() });
+      if (pushLog.length > 12) pushLog.shift();
+      flash(n === STONE_COUNT ? "shelter complete" : `stone ${n}/${STONE_COUNT} placed`);
+    }
+  }
+}
+
 // ── weather ──────────────────────────────────────────────────────────────
 // Rain exists to answer a question: do they actually SEE what changes around
 // them, or are they only ever reporting what we already told them?
@@ -1478,7 +1644,15 @@ let genClock = 0;
 // Survives a reload, so leaving it running overnight is worth something.
 try {
   const saved = JSON.parse(localStorage.getItem("eden.best") || "null");
-  if (saved) {
+  // Adding warmth changed N_SENSES, so every brain saved before it has the
+  // wrong input width. Loading one would silently read garbage off the end of
+  // the weight array — far worse than starting over. Discard mismatches loudly
+  // rather than pretending they still fit.
+  if (saved && saved.shape && saved.shape[0] !== N_SENSES) {
+    console.warn(`[eden] discarding a saved brain: it expects ${saved.shape[0]} `
+      + `senses, this world has ${N_SENSES}. Evolution restarts from scratch.`);
+    localStorage.removeItem("eden.best");
+  } else if (saved) {
     bestBrain = new Brain(saved.shape[0], saved.shape[1], saved.shape[2]);
     bestBrain.w1.set(saved.w1); bestBrain.b1.set(saved.b1);
     bestBrain.w2.set(saved.w2); bestBrain.b2.set(saved.b2);
@@ -1512,6 +1686,8 @@ function nextGeneration() {
     c.alive = true;
     c.age = 0; c.eaten = 0; c.drunk = 0; c.tree = false;
     c.helped = 0; c.obeyed = 0; c.commands = 0;
+    c.warmth = 1; c.sheltered = false;
+    c.pushing = 0; c.pushed = 0; c.stonesHome = 0;
     c.hunger = 0.3; c.thirst = 0.3; c.energy = 0.8;
     const a = Math.random() * 6.28, r = 6 + Math.random() * 10;
     c.group.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
@@ -1698,6 +1874,21 @@ function updateHud(c, fwd, turn, eat) {
   // The two economies, shown as numbers. Without these you cannot tell whether
   // signalling or obedience is actually being learned, which is the only
   // question that matters here.
+  const sh = document.getElementById("shelter");
+  if (sh) {
+    const n = stonesPlaced();
+    const bar = "█".repeat(n) + "░".repeat(STONE_COUNT - n);
+    const raining = wet > 0.4;
+    sh.textContent =
+      `shelter ${bar} ${n}/${STONE_COUNT}`
+      + (n === STONE_COUNT ? " — finished" : " — a stone moves only when BOTH push")
+      + `\n${raining ? "RAINING" : "dry"}  ·  `
+      + crew.map((c) => `${c.name} warmth ${(c.warmth * 100).toFixed(0)}%`
+          + (c.sheltered ? " (sheltered)" : "")
+          + (c.pushing > 0.25 ? " pushing" : "")).join("   ");
+    sh.style.color = raining && stonesPlaced() < STONE_COUNT ? "#c4a97f" : "#8fa896";
+  }
+
   const sc = document.getElementById("society");
   if (sc) {
     const rate = obedienceRate();
@@ -1705,6 +1896,7 @@ function updateHud(c, fwd, turn, eat) {
       `${h.who} → ${h.to} (${h.kind})`).join(" · ");
     sc.textContent =
       `helped: ${crew.map((c) => `${c.name} ${c.helped}`).join("  ")}`
+      + `   ·   pushed together: ${crew[0].pushed.toFixed(1)}s`
       + `   ·   obeyed: ${crew.map((c) => `${c.name} ${c.obeyed}/${c.commands}`).join("  ")}`
       + (rate === null ? "   ·   obedience: not enough commands yet"
                        : `   ·   obedience: ${(rate * 100).toFixed(0)}% of last ${obeyLog.length}`)
@@ -1760,6 +1952,7 @@ function tick() {
   const dt = Math.min(0.05, clock.getDelta());
   lastDt = dt;
   updateWeather(dt);
+  updateStones(dt);
   const me = crew[focus];
   // Vision before thinking: the brain must eat this frame's pixels.
   acc += dt;
@@ -1800,7 +1993,12 @@ function tick() {
     const out = feel(c, brainInput, ears.heard, heardSaying);
     // Outputs 3..10 are what this creature is emitting. Rectified: a signal is
     // something you send or do not send, not something you send negatively.
-    for (let i = 0; i < N_CONCEPTS; i++) c.saying[i] = Math.max(0, out[3 + i]);
+    // While you are driving, SHIFT is your hands. This is how the rule becomes
+    // discoverable: walk to a stone alone, hold shift, and watch nothing happen.
+    // That failure is the moment the whole feature explains itself.
+    c.pushing = (c === me && driving) ? (keys.ShiftLeft || keys.ShiftRight ? 1 : 0)
+                                      : Math.max(0, out[3]);
+    for (let i = 0; i < N_CONCEPTS; i++) c.saying[i] = Math.max(0, out[N_ACTIONS + i]);
     const truth = groundTruth(c);
     c.thought = describe(c, ears.heard);
     c.probes.update(c.brain.aHid, truth);
