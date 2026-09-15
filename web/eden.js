@@ -875,8 +875,13 @@ let muted = false;             // B — silence everything, replies included
 
 let reply = "", replyBusy = false, replyAt = 0;
 
+let replySeq = 0;
 async function converse(said, c, signal) {
-  if (replyBusy) return;
+  // Used to drop anything said while a reply was in flight, so talking twice in
+  // quick succession silently lost the second thing — which looks exactly like
+  // not being heard. Now the newest wins: older replies still complete but are
+  // discarded when they land out of order.
+  const seq = ++replySeq;
   replyBusy = true;
   reply = "…";
   const g = c.group.position;
@@ -888,6 +893,7 @@ async function converse(said, c, signal) {
     foodNear, waterNear, moving: c.speed > 1.2,
     lit: litCount(c),
   });
+  if (seq !== replySeq) return;            // superseded by something newer
   reply = !d ? (mindStatusLine() || "…")
         : d.text || mindStatusLine() || "…";
   replyAt = performance.now();

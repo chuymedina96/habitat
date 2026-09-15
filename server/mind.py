@@ -142,7 +142,8 @@ Hard rules:
 - Name things the view actually lists, and nothing else. The view is what its eyes resolve; if it says "red fruit close straight ahead" then say so plainly.
 - Never describe it as being in the dark unless the view actually says it cannot see.
 - It has no plans and no past. Present tense, immediate.
-- If the human's words were not recognised, it heard a sound and nothing more - say something confused about the sound, then speak about what it sees or feels.
+- If the human's words were not recognised, it heard a VOICE it cannot decode. Do not open every such reply the same way. Give at most a short clause to the sound - and vary it, or skip it entirely - then spend the rest of the reply on what it actually feels or sees right now. A creature hearing an unfamiliar noise notices it and carries on; it does not announce its confusion every single time.
+- When the words WERE recognised, say so plainly and act on it. "Sound says come, I go."
 - Simple words. This is an animal, not a philosopher.
 - Reply in the SAME LANGUAGE the human used.
 - No quotation marks, no stage directions."""
@@ -336,6 +337,9 @@ class Handler(BaseHTTPRequestHandler):
             said = (st.get("said") or "").strip()
             if not said:
                 return self._send(400, {"error": "nothing said"})
+            if os.environ.get("MIND_TRACE"):
+                print(f"[converse] said={said!r} signal={st.get('signal')!r} "
+                      f"view={st.get('view')!r}", flush=True)
             prompt = (
                 f'The human said: "{said}"\n\n'
                 f"Creature state right now:\n"
@@ -367,6 +371,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "bad json"})
             if not said:
                 return self._send(400, {"error": "nothing said"})
+            if os.environ.get("MIND_TRACE"):
+                print(f"[interpret] said={said!r}", flush=True)
             # Cached: people repeat themselves constantly, and paying for the
             # same three words forty times is silly.
             key = said.lower()
@@ -415,7 +421,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(502, {"error": str(e)[:200]})
 
     def log_message(self, *a):
-        pass        # quiet
+        pass        # quiet — but see TRACE below
+
+    # Set MIND_TRACE=1 to print what the browser is actually sending. Guessing
+    # at a client/server mismatch from the outside wastes more time than one
+    # line of truth costs.
 
 
 if __name__ == "__main__":
