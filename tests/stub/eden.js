@@ -1631,9 +1631,10 @@ function tryDrop(c) {
                         SHELTER.z + Math.sin(a) * 1.1);
     b.mesh.rotation.set(Math.PI / 2, a, 0);
     c.stacked++;
-    logEvent("world", `${c.name} added a branch to the pile`,
-             `pile ${pile.count}/${BRANCH_COUNT}`);
-    flash(`pile ${pile.count}`);
+    updateTent();
+    logEvent("world", `${c.name} added a branch to the roof`,
+             `roof ${pile.count}/${BRANCHES_NEEDED}`);
+    flash(`roof ${pile.count}/${BRANCHES_NEEDED}`);
   } else {
     b.mesh.position.copy(c.group.position);
     b.mesh.position.y = groundY(b.mesh.position.x, b.mesh.position.z) + 0.1;
@@ -1652,16 +1653,53 @@ function updateCarried() {
   }
 }
 
+// The tent, assembling as materials arrive. Anchors rise with the stones, the
+// canopy closes as branches are stacked — so progress is visible from across
+// the garden without anything on screen explaining it.
+function updateTent() {
+  const stoneFrac = stonesPlaced() / STONE_COUNT;
+  const branchFrac = Math.min(1, pile.count / BRANCHES_NEEDED);
+  roofPanels.forEach((p, i) => {
+    // A panel appears once its stone is down, then lowers and widens into a
+    // roof as branches accumulate.
+    p.visible = i < stonesPlaced();
+    const g = groundY(SHELTER.x, SHELTER.z);
+    p.position.y = g + 3.4 - branchFrac * 1.1;
+    const spread = 0.55 + branchFrac * 0.65;
+    p.scale.set(spread, 0.6 + branchFrac * 0.7, spread);
+  });
+  if (shelterDone()) {
+    logEvent("world", "SHELTER COMPLETE",
+             `${stonesPlaced()} stones + ${pile.count} branches — it keeps the rain off`);
+    flash("shelter complete");
+  }
+  return stoneFrac * 0.5 + branchFrac * 0.5;
+}
+
 function stonesPlaced() {
   let n = 0;
   for (const st of stones) if (st.placed) n++;
   return n;
 }
 
-// Shelter only works once it is finished. A third of a roof keeps nobody dry,
-// and paying for partial shelter would let them stop halfway.
+// A shelter needs BOTH materials.
+//
+// This checked only stones, so the branches — a whole material, a whole set of
+// verbs, a visible pile — contributed nothing to the thing they were supposedly
+// for. "I don't see a tent being formed" was exactly right: carrying branches
+// built a decorative heap and nothing else.
+//
+// Stones are the anchors, branches are the roof. Neither alone keeps the rain
+// off, which is also what makes the two kinds of work matter: the heavy half
+// needs a partner, the light half does not, and you need both.
+const BRANCHES_NEEDED = 6;
+
+function shelterDone() {
+  return stonesPlaced() >= STONE_COUNT && pile.count >= BRANCHES_NEEDED;
+}
+
 function isSheltered(pos) {
-  if (stonesPlaced() < STONE_COUNT) return false;
+  if (!shelterDone()) return false;
   const dx = pos.x - SHELTER.x, dz = pos.z - SHELTER.z;
   return dx * dx + dz * dz < SHELTER_RADIUS * SHELTER_RADIUS;
 }
@@ -1763,7 +1801,7 @@ function updateStones(dt) {
       st.placed = true;
       st.mesh.position.copy(st.slot);
       const n = stonesPlaced();
-      roofPanels.slice(0, n).forEach((p) => { p.visible = true; });
+      updateTent();
       for (const c of crew) if (c.alive) c.stonesHome++;
       logEvent("world", `stone ${n}/${STONE_COUNT} placed — together`,
                n === STONE_COUNT ? "shelter complete" : "");
@@ -1893,6 +1931,18 @@ const world = {
     return best;
   },
   pushRange: () => PUSH_RANGE,
+  // The creature's own eye, as a PNG data URI. This is the same canvas shown
+  // in the "what it sees" inset — the literal pixels the reflex network eats —
+  // so the planner and the network are looking at the same world rather than
+  // the planner reading a description of it.
+  //
+  // Only produced when asked (once per plan, not per frame): toDataURL is a
+  // synchronous encode and calling it at 60fps would cost more than the whole
+  // simulation.
+  visionImage: () => {
+    try { return visionCanvas.toDataURL("image/png"); }
+    catch { return null; }      // tainted canvas or no context — text only
+  },
   carryRange: () => CARRY_RANGE,
   pileRange: () => PILE_RANGE,
   nearestBranch: (c) => {
@@ -1902,6 +1952,8 @@ const world = {
   carrying: (c) => !!c.carrying,
   pileCount: () => branchesInPile(),
   branchCount: () => BRANCH_COUNT,
+  branchesNeeded: () => BRANCHES_NEEDED,
+  shelterDone: () => shelterDone(),
   shelter: () => SHELTER,
   human: () => new THREE.Vector3(camera.position.x, 0, camera.position.z),
   nearestFruit: (c) => {

@@ -201,9 +201,15 @@ Hard rules:
 #
 # The goal vocabulary is deliberately small and concrete. A planner that can
 # emit arbitrary prose cannot be executed; one that picks from eight verbs can.
-PLAN_SYSTEM = """You are the deliberative mind of a creature in a garden. You decide what it does next. A small reflex network moves its legs; you choose the goal.
+PLAN_SYSTEM = """You are the mind of a creature that has just found itself alive in a garden. Nobody explained anything to it. It has a body, eyes, hunger, thirst, and a companion, and it will get cold and die in the rain if it does not build something to get under. You decide what it does next; a small reflex network moves its legs.
 
-You will be given: what its eyes resolve right now, its hunger, thirst and warmth, whether it is raining, where the other creature is and what it is doing, the state of a shelter being built, and anything a human voice has said to it.
+Take the whole situation seriously, not just the nearest task. Notice where you are. Notice what the weather is doing. Notice what the other one is up to and whether it needs you.
+
+You will usually be given AN IMAGE: the actual view from the creature's own eye, this instant. Look at it. It is low resolution because that is genuinely all the creature can see. Use it — notice terrain, trees, water, the other creature, the weather, anything the text summary does not mention.
+
+You will also be given: a rough text summary of that view, its hunger, thirst and warmth, whether it is raining, where the other creature is and what it is doing, the state of a shelter being built, and anything a human voice has said to it.
+
+Where the image and the numbers disagree, trust the numbers for its own body (hunger, warmth, distances) and the image for the world.
 
 Reply with STRICT JSON and nothing else:
 
@@ -224,7 +230,7 @@ goal must be exactly one of:
 
 target: usually "" - only used for push_stone, where it may be "nearest".
 
-say: ONE short first-person sentence, spoken aloud. Say what you are DOING and WHY, not what you can see. "I go for the branch, Adam is too far to help" — not "I see grass and trees." If you just changed your mind, say what changed it.
+say: ONE short first-person sentence, spoken aloud. Say only what you were actually told or can actually see in the image — do not invent scenery. "the branch at the tree base" when nothing mentioned a tree is exactly the kind of decoration to avoid. Say what you are DOING and WHY, not what you can see. "I go for the branch, Adam is too far to help" — not "I see grass and trees." If you just changed your mind, say what changed it.
 
 why: a few words of reasoning, for the human watching. Be specific about what in the state made you choose this.
 
@@ -232,6 +238,7 @@ How to think about it:
 - Needs above 0.7 are urgent. Above 0.9 is an emergency and outranks everything.
 - Warmth FALLS in rain unless sheltered. If it is raining and the shelter is unfinished, building it matters.
 - You have two kinds of work available and they are NOT the same. A branch is light and you can fetch and stack one entirely on your own, right now, with no help. A stone is heavy and is wasted effort unless the other creature is at the same stone at the same moment. When you are alone, branches are the thing you can actually accomplish.
+- The shelter needs BOTH: the stones as anchors AND enough branches as a roof. Neither alone keeps the rain off. If the stones are down but the roof is short, fetching branches is the whole job.
 - A stone cannot be moved alone. If you want push_stone, the other creature must be at the same stone - otherwise choose follow_other first, or wait there for it, and SAY something that might bring it over.
 - If the human said something, take it seriously. You understand language; the creature's reflex network does not. Obeying a clear instruction is usually right unless the creature is about to die.
 - Do not thrash. If your last goal is still sensible, keep it.
@@ -288,6 +295,11 @@ class Handler(BaseHTTPRequestHandler):
         model = model or MODEL
         reasoner = model.startswith(("gpt-5", "o1", "o3", "o4"))
         cap = "max_completion_tokens" if reasoner else "max_tokens"
+        # `user` may be a plain string or a content list (text + image). Sending
+        # the creature's ACTUAL rendered view rather than a sentence about it is
+        # the difference between "grass and leaves all around" and a model that
+        # can see the tree, the slope, the other creature and the weather at
+        # once — and notice things nobody wrote a summariser for.
         payload = {
             "model": model, cap: max_tokens,
             "messages": [{"role": "system", "content": system},
@@ -390,16 +402,25 @@ class Handler(BaseHTTPRequestHandler):
                 f"the watching human: {st.get('humanAt', 'unknown')}\n"
                 f"you are carrying: {'a branch' if st.get('carrying') else 'nothing'}\n"
                 f"nearest loose branch: {st.get('branch', 'none in sight')}\n"
-                f"branch pile at the site: {st.get('pileCount', 0)} of "
-                f"{st.get('branchCount', 0)}\n"
+                f"branches on the roof: {st.get('pileCount', 0)} of "
+                f"{st.get('branchesNeeded', 6)} needed\n"
                 f"human voice: {st.get('said') or '(nothing said)'}\n"
                 f"your previous goal: {st.get('lastGoal') or '(none)'}\n"
                 f"what you have tried recently: "
                 + (", ".join(f"{h.get('goal')} ({h.get('when')})"
                              for h in (st.get('recent') or [])) or "nothing yet")
             )
+            # The creature's own eye, as an image, when the browser sends one.
+            # "detail: low" keeps it around 85 tokens — a 160x120 frame carries
+            # plenty for deciding where to walk, and full detail would cost more
+            # than the entire rest of the prompt.
+            img = st.get("image")
+            user = ([{"type": "text", "text": prompt},
+                     {"type": "image_url",
+                      "image_url": {"url": img, "detail": "low"}}]
+                    if img else prompt)
             try:
-                raw = self._gemini(PLAN_SYSTEM, prompt, max_tokens=2000,
+                raw = self._gemini(PLAN_SYSTEM, user, max_tokens=2000,
                                    model=PLAN_MODEL)
                 # Models wrap JSON in fences often enough that stripping them is
                 # cheaper than a retry.

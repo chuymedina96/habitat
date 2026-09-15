@@ -107,6 +107,9 @@ export class Planner {
       carrying: w.carrying(c),
       branch: w.describeTarget(c, w.nearestBranch(c)?.pos ?? null),
       pileCount: w.pileCount(), branchCount: w.branchCount(),
+      branchesNeeded: w.branchesNeeded?.() ?? 0,
+      // The actual frame from its eye. Encoded once per plan, never per frame.
+      image: w.visionImage?.() ?? null,
       humanAt: w.describeTarget(c, w.human()),
       said: said || "",
       lastGoal: this.plan?.goal ?? "",

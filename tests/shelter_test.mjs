@@ -31,7 +31,8 @@ class V3 {
   distanceTo(o) { return Math.hypot(this.x - o.x, this.y - o.y, this.z - o.z); }
 }
 const mesh = () => ({
-  position: new V3(), rotation: { x: 0, y: 0, z: 0 },
+  position: new V3(), rotation: { x: 0, y: 0, z: 0, set() {} },
+  scale: { x: 1, y: 1, z: 1, set() {} },
   visible: false, castShadow: false, receiveShadow: false,
 });
 const THREE = new Proxy({ Vector3: V3, DoubleSide: 2 }, {
@@ -58,7 +59,8 @@ function load() {
   vm.createContext(ctx);
   vm.runInContext(src.slice(from, to)
     + "\nthis.__api = { stones, updateStones, isSheltered, stonesPlaced, "
-    + "SHELTER, PUSH_RANGE, STONE_COUNT, SHELTER_RADIUS, pushLog };", ctx);
+    + "SHELTER, PUSH_RANGE, STONE_COUNT, SHELTER_RADIUS, pushLog, "
+    + "pile, BRANCHES_NEEDED, shelterDone };", ctx);
   return ctx;
 }
 
@@ -194,28 +196,50 @@ test("a placed stone stays placed and stops paying", () => {
 });
 
 /* ── shelter only shelters when it is finished ─────────────────────── */
+/** Finish the whole thing: anchors down, roof on. */
+function complete(s) {
+  for (const st of s.stones) st.placed = true;
+  s.pile.count = s.BRANCHES_NEEDED;
+}
+
 test("an unfinished shelter shelters nobody", () => {
   const s = fresh();
   s.stones[0].placed = true;                 // one of three
   eq(s.isSheltered(s.SHELTER), false, "a third of a roof keeps nobody dry");
 });
 
-test("a finished shelter shelters the middle", () => {
+test("STONES ALONE ARE NOT A SHELTER", () => {
+  // The whole reason branches exist. This checked only stones, so carrying
+  // branches built a decorative heap that contributed nothing — "I don't see a
+  // tent being formed" was literally correct.
   const s = fresh();
   for (const st of s.stones) st.placed = true;
+  s.pile.count = 0;
+  eq(s.isSheltered(s.SHELTER), false, "anchors with no roof keep nobody dry");
+});
+
+test("branches alone are not a shelter either", () => {
+  const s = fresh();
+  s.pile.count = s.BRANCHES_NEEDED;
+  eq(s.isSheltered(s.SHELTER), false, "a roof with nothing holding it up");
+});
+
+test("both materials together DO shelter the middle", () => {
+  const s = fresh();
+  complete(s);
   eq(s.isSheltered(s.SHELTER), true, "inside should be sheltered");
 });
 
 test("a finished shelter does not shelter the whole garden", () => {
   const s = fresh();
-  for (const st of s.stones) st.placed = true;
+  complete(s);
   const far = new V3(s.SHELTER.x + 40, 0, s.SHELTER.z);
   eq(s.isSheltered(far), false, "range must be enforced");
 });
 
 test("the edge of the shelter is where it is claimed to be", () => {
   const s = fresh();
-  for (const st of s.stones) st.placed = true;
+  complete(s);
   const inside = new V3(s.SHELTER.x + s.SHELTER_RADIUS - 0.3, 0, s.SHELTER.z);
   const outside = new V3(s.SHELTER.x + s.SHELTER_RADIUS + 0.3, 0, s.SHELTER.z);
   eq(s.isSheltered(inside), true, "just inside");
