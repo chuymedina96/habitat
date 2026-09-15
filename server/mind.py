@@ -146,6 +146,38 @@ Hard rules:
 - Reply in the SAME LANGUAGE the human used.
 - No quotation marks, no stage directions."""
 
+# Two creatures, one call.
+#
+# They already talk: each one emits 8 concept units from its output layer, and
+# those arrive in the other's senses attenuated by distance. That channel is
+# real neural-net-to-neural-net communication with no language in it at all.
+#
+# What this does is TRANSLATE one exchange. Both sides are voiced in a single
+# request rather than two, which halves the cost and — more importantly — lets
+# the model see the exchange as an exchange, so the reply actually answers what
+# was sent instead of two monologues stapled together.
+#
+# The honesty rule from SPEC_SHEET_MIND holds: the firing is theirs, the word
+# for each unit was MEASURED by the lexicon (not assigned), and the sentences
+# are labelled as translation on screen.
+DIALOGUE_SYSTEM = """Two simple creatures in a garden are signalling to each other. Each has a tiny neural network with eight output units it can fire. It has NO language: the units are just signals, and the word attached to each one was measured afterwards by correlating it with what was happening, never taught.
+
+You will be given, for each creature: its name, how hungry and thirsty it is, what its eyes resolve, which unit it is firing hardest and the word that unit was measured to track (with the strength of that correlation), and how strongly the other one received it.
+
+Write the exchange as TWO lines, exactly this shape:
+
+Adam: <one short sentence>
+Eve: <one short sentence>
+
+Hard rules:
+- Each line speaks only from that creature's own state. Do not give one of them the other's hunger or the other's view.
+- The second line must RESPOND to the first. This is an exchange, not two reports.
+- A measured word with weak correlation (below 0.3) is barely meaningful - that creature is making a sound it cannot control well. Say something vague for it.
+- If the receiver heard almost nothing (strength under 0.15), it did not get the message. Do not have it answer as though it did.
+- Simple, animal, present tense. No names for things not in its view. No plans, no memories.
+- Under 14 words per line. No quotation marks, no stage directions."""
+
+
 class RateLimited(Exception):
     """Distinct from a real failure, so the UI can say "busy" instead of "broken"."""
 
@@ -256,6 +288,43 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not KEY:
             return self._send(503, {"error": "GEMINI_API_KEY not set"})
+
+        if self.path.rstrip("/") == "/dialogue":
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                d = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                return self._send(400, {"error": "bad json"})
+            a, b = d.get("a") or {}, d.get("b") or {}
+            if not a or not b:
+                return self._send(400, {"error": "need both creatures"})
+
+            def side(c, heard_by_other=None):
+                line = (
+                    f"  {c.get('name')}\n"
+                    f"    hunger {c.get('hunger', 0):.2f}  thirst {c.get('thirst', 0):.2f}\n"
+                    f"    eyes: {c.get('view', 'unclear')}\n"
+                    f"    firing unit {c.get('unit', '?')} hardest at "
+                    f"{c.get('strength', 0):.2f}\n"
+                    f"    that unit was measured to track: {c.get('word') or 'nothing yet'} "
+                    f"(correlation {c.get('r', 0):.2f})\n"
+                    f"    neurons lit: {c.get('lit', 0)} of 32"
+                )
+                if heard_by_other is not None:
+                    line += f"\n    the other received this at strength {heard_by_other:.2f}"
+                return line
+
+            prompt = ("Creature A:\n" + side(a, d.get("heardByB", 0))
+                      + "\n\nCreature B:\n" + side(b, d.get("heardByA", 0)))
+            try:
+                return self._send(200, {"text": self._gemini(DIALOGUE_SYSTEM, prompt),
+                                        "prompt": prompt})
+            except QuotaExhausted:
+                return self._send(200, {"text": "", "quota": True})
+            except RateLimited:
+                return self._send(200, {"text": "", "busy": True})
+            except Exception as e:
+                return self._send(502, {"error": str(e)[:200]})
 
         if self.path.rstrip("/") == "/converse":
             n = int(self.headers.get("Content-Length", 0))

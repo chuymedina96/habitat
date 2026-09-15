@@ -3,6 +3,7 @@ import { Brain, WORDS } from "./brain.js";
 import { Ears } from "./voice.js";
 import { ProbeSet } from "./probes.js";
 import { CONCEPTS, Lexicon } from "./lexicon.js";
+import { ask, mindStatusLine } from "./mindclient.js";
 import { NetViz } from "./netviz.js";
 
 const W = () => window.innerWidth;
@@ -865,35 +866,25 @@ async function converse(said, c, signal) {
   const g = c.group.position;
   const foodNear = fruits.some((f) => f.visible && f.position.distanceTo(g) < 6);
   const waterNear = pools.some((p) => p.position.distanceTo(g) < 8);
-  try {
-    const r = await fetch("http://127.0.0.1:8421/converse", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        said, signal,
-        hunger: c.hunger, thirst: c.thirst, view: viewSummary(),
-        foodNear, waterNear, moving: c.speed > 1.2,
-        lit: [...c.brain.aHid].filter((v) => Math.abs(v) > 0.5).length,
-      }),
-    });
-    const d = await r.json();
-    // Three different silences, told apart. "Nothing happened" is the worst
-    // possible answer when the cause is a spent daily quota that will not
-    // recover for hours.
-    reply = d.quota
-        ? "(the AI's free daily quota is used up — 20 requests/day. Add a paid key to keep talking.)"
-      : d.busy
-        ? "(the translator is busy — try again in a moment)"
-      : d.text || "…";
-    replyAt = performance.now();
-    // A reply is always spoken, even with ambient narration off. You asked it
-    // something directly — an answer that only appears as text is not a
-    // conversation, it is a log. `speaking` (V) governs the separate thing:
-    // idle thought narration, which is chatter and stays opt-in.
-    if (!muted && d.text) sayOutLoud(d.text, c);
-  } catch {
-    reply = "(mind server not running)";
-  }
+  const d = await ask("converse", {
+    said, signal,
+    hunger: c.hunger, thirst: c.thirst, view: viewSummary(),
+    foodNear, waterNear, moving: c.speed > 1.2,
+    lit: litCount(c),
+  });
+  reply = !d ? (mindStatusLine() || "…")
+        : d.text || mindStatusLine() || "…";
+  replyAt = performance.now();
+  if (!muted && d?.text) sayOutLoud(d.text, c);
   replyBusy = false;
+}
+
+// Counting lit neurons, in one place. Three call sites had their own copy of
+// this filter and one of them counted a different threshold.
+function litCount(c) {
+  let n = 0;
+  for (let i = 0; i < c.brain.aHid.length; i++) if (Math.abs(c.brain.aHid[i]) > 0.5) n++;
+  return n;
 }
 
 function sayOutLoud(text, c) {
@@ -1034,36 +1025,28 @@ function viewSummary() {
 }
 
 async function narrate(c, heardWord) {
-  if (!narrating || narrateBusy) return;
-  const now = performance.now();
-  if (now - narrateAt < 6000) return;      // one call per creature per 6s
-  narrateAt = now; narrateBusy = true;
-  const lit = [...c.brain.aHid].filter((v) => Math.abs(v) > 0.5).length;
+  if (!narrating) return;
+  const lit = litCount(c);
   const body = {
     name: c.name, fwd: c.brain.aOut[0], turn: c.brain.aOut[1], eat: c.brain.aOut[2],
     hunger: c.hunger, thirst: c.thirst, lit, heard: heardWord, view: viewSummary(),
   };
-  try {
-    const r = await fetch("http://127.0.0.1:8421/", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const d = await r.json();
-    if (d.text) {
-      narration = d.text;
-      narrationFrom = `fwd ${body.fwd.toFixed(2)} · hunger ${body.hunger.toFixed(2)}`
-        + ` · thirst ${body.thirst.toFixed(2)} · ${lit}/32 lit`
-        + (heardWord ? ` · heard "${heardWord}"` : "") + ` · ${body.view}`;
-    }
-  } catch {
-    narration = "(mind server not running — python3 server/mind.py)";
-    narrationFrom = "";
+  // Throttling lives in the client now (one timestamp per kind), so this
+  // returns null when it is too soon rather than each caller keeping its own
+  // clock and getting the interval subtly different.
+  const d = await ask("narrate", body);
+  if (!d) return;
+  if (d.text) {
+    narration = d.text;
+    narrationFrom = `fwd ${body.fwd.toFixed(2)} · hunger ${body.hunger.toFixed(2)}`
+      + ` · thirst ${body.thirst.toFixed(2)} · ${lit}/32 lit`
+      + (heardWord ? ` · heard "${heardWord}"` : "") + ` · ${body.view}`;
+  } else {
+    narration = mindStatusLine() || narration;
   }
-  narrateBusy = false;
 }
 
-// ── speaking thoughts aloud ──────────────────────────────────────────────
-// "I wasn't able to listen to any thoughts" — so let them say it.
+// Speaking thoughts aloud.
 //
 // Throttled hard and only on CHANGE. A creature narrating every frame is
 // unlistenable, and speaking an unchanged thought makes it sound like a stuck
@@ -1082,6 +1065,68 @@ function speakThought(c) {
   u.rate = 1.05;
   u.volume = 0.85;
   window.speechSynthesis.speak(u);
+}
+
+// ── the exchange between them ────────────────────────────────────────────
+// They already talk. Each creature emits 8 concept units from its output layer
+// and those arrive in the other's senses, attenuated by distance — real
+// net-to-net signalling with no language anywhere in it. Nothing surfaced it,
+// so it was invisible.
+//
+// This watches for a moment worth translating and asks for both sides in ONE
+// request. Two separate calls would cost twice as much and, worse, would
+// produce two monologues instead of an exchange.
+//
+// The honesty rule holds: the firing is theirs, the word for each unit was
+// MEASURED by the lexicon rather than assigned, and the correlation strength
+// travels with it so a unit that means nothing is voiced as meaning nothing.
+let dialogue = [], dialogueAt = 0, dialogueFrom = "";
+const SPEAK_THRESHOLD = 0.35;      // below this a unit is not really firing
+const HEAR_THRESHOLD  = 0.10;      // below this nothing arrived
+
+function loudestUnit(c) {
+  let best = 0;
+  for (let i = 1; i < c.saying.length; i++) if (c.saying[i] > c.saying[best]) best = i;
+  return { unit: best, strength: c.saying[best] };
+}
+
+async function exchange() {
+  if (crew.length < 2) return;
+  const [a, b] = crew;
+  const A = loudestUnit(a), B = loudestUnit(b);
+  // Somebody has to actually be saying something.
+  if (A.strength < SPEAK_THRESHOLD && B.strength < SPEAK_THRESHOLD) return;
+
+  const dist = a.group.position.distanceTo(b.group.position);
+  const gain = Math.max(0, 1 - dist / 30);        // same falloff the senses use
+  const heardByB = A.strength * gain, heardByA = B.strength * gain;
+  if (heardByA < HEAR_THRESHOLD && heardByB < HEAR_THRESHOLD) return;
+
+  const mA = a.lexicon.meaning(A.unit), mB = b.lexicon.meaning(B.unit);
+  const d = await ask("dialogue", {
+    a: { name: a.name, hunger: a.hunger, thirst: a.thirst, view: viewSummary(),
+         unit: A.unit, strength: A.strength, word: mA.word, r: mA.r, lit: litCount(a) },
+    b: { name: b.name, hunger: b.hunger, thirst: b.thirst, view: viewSummary(),
+         unit: B.unit, strength: B.strength, word: mB.word, r: mB.r, lit: litCount(b) },
+    heardByA, heardByB,
+  });
+  if (!d?.text) return;
+
+  dialogue = d.text.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 2);
+  dialogueAt = performance.now();
+  // The measurement, shown next to the translation. Without this the panel is
+  // just two invented sentences.
+  dialogueFrom =
+    `${a.name} unit ${A.unit} @${A.strength.toFixed(2)} → "${mA.word}" r=${mA.r.toFixed(2)}`
+    + ` · ${b.name} unit ${B.unit} @${B.strength.toFixed(2)} → "${mB.word}" r=${mB.r.toFixed(2)}`
+    + ` · ${dist.toFixed(0)}m apart, heard ${heardByB.toFixed(2)}/${heardByA.toFixed(2)}`;
+
+  if (!muted) {
+    for (const line of dialogue) {
+      const who = line.startsWith(b.name) ? b : a;
+      sayOutLoud(line.replace(/^\w+:\s*/, ""), who);
+    }
+  }
 }
 
 // ── evolution ────────────────────────────────────────────────────────────
@@ -1307,6 +1352,20 @@ function updateHud(c, fwd, turn, eat) {
   const lw = ears.lastWord && performance.now() - ears.lastWord.at < 4000
     ? ears.lastWord.word : null;
   narrate(c, lw);
+  // Throttled inside the client (one call per 2.5s max), so calling it every
+  // HUD tick costs a map lookup and a comparison, not a request.
+  exchange();
+
+  const dl = document.getElementById("dialogue");
+  if (dl) {
+    const fresh = performance.now() - dialogueAt < 14000;
+    dl.textContent = dialogue.length && fresh ? dialogue.join("\n")
+      : (crew.length > 1 ? "waiting for them to signal each other…" : "");
+    dl.style.color = fresh ? "#cfe0d4" : "#5f6f78";
+    const df = document.getElementById("dialogue-from");
+    if (df) df.textContent = dialogue.length && fresh ? dialogueFrom : "";
+  }
+
   const rp = document.getElementById("reply");
   rp.textContent = reply || (ears.listening
     ? "say something — it will answer" : "press M to talk to it");

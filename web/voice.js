@@ -13,6 +13,7 @@
 // never have time to act on it.
 
 import { WORDS } from "./brain.js";
+import { ask } from "./mindclient.js";
 
 export class Ears {
   constructor(onWord, onStatus) {
@@ -106,24 +107,13 @@ export class Ears {
   }
 
   async interpret(said) {
-    try {
-      const r = await fetch("http://127.0.0.1:8421/interpret", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ said }),
-      });
-      const d = await r.json();
-      // A spent quota is NOT "I did not understand you", and conflating them is
-      // why this looked like the creature could not recognise language. Every
-      // phrase came back as `none` and it answered "a sound, meaning unknown"
-      // forever, with nothing on screen saying the interpreter was switched off.
-      this.quotaOut = !!d.quota;
-      this.interpFailed = !!(d.quota || d.busy || d.error);
-      return d.word && d.word !== "none" && WORDS.includes(d.word) ? d.word : null;
-    } catch {
-      this.interpFailed = true;
-      this.quotaOut = false;
-      return null;   // mind server down — fall back to keywords only
-    }
+    // Through the shared client: cached (people repeat themselves), coalesced
+    // (holding a key down costs one round trip), and its quota/offline state is
+    // the same object the rest of the UI reads.
+    const d = await ask("interpret", { said }, said.toLowerCase());
+    this.quotaOut = !!(d && d.quota);
+    this.interpFailed = !d || !!(d.quota || d.busy || d.error);
+    return d && d.word && d.word !== "none" && WORDS.includes(d.word) ? d.word : null;
   }
 
   toggle() {

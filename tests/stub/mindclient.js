@@ -1,0 +1,131 @@
+// One way to talk to the mind server.
+//
+// There were three: converse() and narrate() in eden.js and interpret() in
+// voice.js, each with its own fetch, its own error handling and its own idea of
+// what "busy" meant. That is why a spent quota surfaced as a shrug in one path
+// and a blank reply in another — three places to get it right, and it was only
+// ever right in one of them.
+//
+// Everything here is O(1) per call and bounded in memory:
+//
+//   cache        Map, insertion-ordered, evicted oldest-first at a hard cap.
+//                get/set are O(1); memory is O(CACHE_MAX), not O(session).
+//   coalescing   identical requests in flight share one promise, so holding a
+//                key down or two creatures asking at once costs one round trip.
+//   throttle     one timestamp per kind, O(1) check, no timers to leak.
+//
+// The point of all three is the same: the network is the slow, expensive,
+// rate-limited part, so the cheapest request is the one never sent.
+
+const BASE = "http://127.0.0.1:8421";
+
+// Bounded so an overnight run cannot grow the cache without limit. 400 entries
+// of short strings is tens of KB.
+const CACHE_MAX = 400;
+
+// Per-kind minimum gap. Conversation is user-driven and should feel immediate;
+// narration is on a timer and can be lazy.
+const THROTTLE = { interpret: 0, converse: 0, dialogue: 2500, narrate: 5000 };
+
+// Which kinds are worth caching. Interpretation is a pure function of the
+// phrase — people repeat themselves constantly and paying twice is silly.
+// Replies depend on live state and must never be cached.
+const CACHEABLE = new Set(["interpret"]);
+
+const PATH = {
+  interpret: "/interpret",
+  converse: "/converse",
+  dialogue: "/dialogue",
+  narrate: "/",
+};
+
+const cache = new Map();          // key -> resolved value
+const inflight = new Map();       // key -> Promise
+const lastAt = new Map();         // kind -> timestamp
+
+/** Connection state, so the UI can say which kind of silence this is. */
+export const mindState = {
+  ok: true,
+  quota: false,       // allowance spent — retrying will not help
+  busy: false,        // throttled upstream — retrying will
+  offline: false,     // server not running
+  lastError: "",
+};
+
+function remember(key, value) {
+  cache.set(key, value);
+  if (cache.size > CACHE_MAX) {
+    // Map preserves insertion order, so the first key is the oldest.
+    cache.delete(cache.keys().next().value);
+  }
+}
+
+function noteResult(d) {
+  mindState.quota = !!d?.quota;
+  mindState.busy = !!d?.busy;
+  mindState.offline = false;
+  mindState.ok = !d?.quota && !d?.busy && !d?.error;
+  mindState.lastError = d?.error || "";
+}
+
+/**
+ * Ask the mind server one thing.
+ *
+ * @param {string} kind     interpret | converse | dialogue | narrate
+ * @param {object} payload  sent as JSON
+ * @param {string} [cacheKey] stable identity for dedupe; defaults to the body
+ * @returns {Promise<object|null>} null when throttled or unreachable
+ */
+export async function ask(kind, payload, cacheKey) {
+  const path = PATH[kind];
+  if (!path) throw new Error(`unknown mind request: ${kind}`);
+
+  const key = `${kind}:${cacheKey ?? JSON.stringify(payload)}`;
+
+  if (CACHEABLE.has(kind) && cache.has(key)) return cache.get(key);
+  // Two callers asking the same thing at once wait on one request rather than
+  // racing. This is what stops holding a key down from fanning out.
+  if (inflight.has(key)) return inflight.get(key);
+
+  const gap = THROTTLE[kind] ?? 0;
+  if (gap) {
+    const now = performance.now();
+    if (now - (lastAt.get(kind) ?? -Infinity) < gap) return null;
+    lastAt.set(kind, now);
+  }
+
+  const p = (async () => {
+    try {
+      const r = await fetch(BASE + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const d = await r.json();
+      noteResult(d);
+      if (CACHEABLE.has(kind) && !d.quota && !d.busy && !d.error) remember(key, d);
+      return d;
+    } catch (e) {
+      mindState.ok = false;
+      mindState.offline = true;
+      mindState.lastError = String(e?.message || e).slice(0, 80);
+      return null;
+    } finally {
+      inflight.delete(key);
+    }
+  })();
+
+  inflight.set(key, p);
+  return p;
+}
+
+/** One line explaining the current silence, or "" when things are fine. */
+export function mindStatusLine() {
+  if (mindState.offline) return "mind server not running — python3 server/mind.py";
+  if (mindState.quota) return "the AI's quota is used up — add credits to keep talking";
+  if (mindState.busy) return "the translator is busy — try again in a moment";
+  if (mindState.lastError) return mindState.lastError;
+  return "";
+}
+
+export const __stats = () => ({ cached: cache.size, inflight: inflight.size });
