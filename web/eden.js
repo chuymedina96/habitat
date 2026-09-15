@@ -557,6 +557,7 @@ class Creature {
     this.helped = 0; this.obeyed = 0; this.commands = 0;
     this.warmth = 1; this.sheltered = false;
     this.pushing = 0; this.pushed = 0; this.stonesHome = 0;
+    this.approach = 0;
     this.touchingStone = false;
     this.treeBites = 0; this.brokeAt = null;
     // Head-height camera anchor — this is where first person looks from, so it
@@ -715,6 +716,7 @@ class Creature {
     // in updateStones about why splitting them would select for freeloading.
     return this.age * 2 + this.eaten * 25 + this.drunk * 25
          + this.helped * 25 + this.obeyed * 8
+         + this.approach                       // scaffolding: see payTheLadder
          + this.pushed * 30 + this.stonesHome * 60
          - this.treeBites * TREE_PENALTY;
   }
@@ -726,21 +728,42 @@ const crew = [adam, eve];
 let focus = 0, driving = true, firstPerson = false, turbo = false;
 
 // ── thinking ─────────────────────────────────────────────────────────────
+// Channel gains, because 864 pixels shout down everything else.
+//
+// The input vector is 97.8% vision. A single hot word contributes about 1.0 to a
+// hidden unit while vision contributes ~5.9 — so a voice was roughly six times
+// quieter than the wallpaper, and hunger quieter still at four values out of
+// 883. The network was not ignoring the voice; it could not hear it over its own
+// eyes, and no amount of reinforcement fixes a signal that never arrives.
+//
+// Vision stays at 1.0 and the sparse channels are lifted to sit alongside it.
+// Deliberately not louder: the point is to make them audible, not to make the
+// creature deaf to everything it can see. Total preactivation rises from ~0.20
+// to ~0.31, comfortably short of tanh saturation.
+const GAIN_NEED = 4.0;
+const GAIN_WORD = 6.0;
+const GAIN_SAID = 4.0;
+
 function feel(c, vision, heard, othersSaying) {
   senseBuf.set(vision, 0);
-  senseBuf[N_VISION] = c.hunger;
-  senseBuf[N_VISION + 1] = c.thirst;
-  senseBuf[N_VISION + 2] = c.energy;
+  senseBuf[N_VISION] = c.hunger * GAIN_NEED;
+  senseBuf[N_VISION + 1] = c.thirst * GAIN_NEED;
+  senseBuf[N_VISION + 2] = c.energy * GAIN_NEED;
   // Given as COLDNESS rather than warmth so it reads like the other needs:
   // every one of these is 0 when fine and 1 when urgent, and a sense that runs
   // the other way is the kind of inconsistency a network has to waste capacity
   // undoing.
-  senseBuf[N_VISION + 3] = 1 - c.warmth;
-  senseBuf.set(heard, N_VISION + N_NEEDS);
+  senseBuf[N_VISION + 3] = (1 - c.warmth) * GAIN_NEED;
+  for (let i = 0; i < heard.length; i++) {
+    senseBuf[N_VISION + N_NEEDS + i] = heard[i] * GAIN_WORD;
+  }
   // What the other one is emitting, attenuated by distance — a signal you
   // cannot hear from across the garden is one that can carry information about
   // HERE, which is the only kind worth evolving.
-  senseBuf.set(othersSaying, N_VISION + N_NEEDS + WORDS.length);
+  const base = N_VISION + N_NEEDS + WORDS.length;
+  for (let i = 0; i < othersSaying.length; i++) {
+    senseBuf[base + i] = othersSaying[i] * GAIN_SAID;
+  }
   return c.brain.think(senseBuf);
 }
 
@@ -1533,7 +1556,53 @@ function stoneUnderHands(c) {
   return best;
 }
 
+// A ladder, because a flat landscape cannot be climbed.
+//
+// "No partial credit for almost coordinating" is right for the PHYSICS — a stone
+// that inches along for one pushing creature could be brute-forced by a solitary
+// optimiser and the whole feature would mean nothing. But applying the same rule
+// to FITNESS was a mistake I made and described as a virtue: it left the
+// landscape perfectly flat until two creatures happened to be within reach of
+// the same stone AND both happened to emit push in the same tick. Random
+// networks output near zero, so that conjunction is a lottery, and evolution
+// cannot climb toward a jackpot.
+//
+// So the stone still refuses to move for one creature — that never changes —
+// but each step TOWARD cooperating now pays a little, and each step is reachable
+// from the one below it by a small mutation:
+//
+//     stand near a stone            0.5/s
+//     push at a stone, even alone   1.5/s
+//     be there while the other is   4.0/s
+//     both push together           30.0/s   (and the stone moves)
+//
+// Scaffolding, and labelled as such. If cooperation ever becomes reliable these
+// lower rungs should be faded out, because by then they are paying for
+// something the creature would do anyway.
+const NEAR_STONE_PAY = 0.5;
+const PUSH_ALONE_PAY = 1.5;
+const TOGETHER_PAY   = 4.0;
+
+function payTheLadder(dt) {
+  for (const c of crew) {
+    if (!c.alive) continue;
+    const st = stoneUnderHands(c);
+    c.touchingStone = !!st;
+    if (!st) continue;
+
+    c.approach += dt * NEAR_STONE_PAY;
+    if (c.pushing > 0.25) c.approach += dt * PUSH_ALONE_PAY;
+
+    // The other one is at the same stone — the rung right below cooperating.
+    const other = crew.find((o) => o !== c && o.alive);
+    if (other && stoneUnderHands(other) === st) {
+      c.approach += dt * TOGETHER_PAY;
+    }
+  }
+}
+
 function updateStones(dt) {
+  payTheLadder(dt);
   for (const st of stones) {
     if (st.placed) continue;
     // Who currently has a hand on THIS stone — their nearest — and is choosing
@@ -1721,6 +1790,7 @@ function nextGeneration() {
     c.helped = 0; c.obeyed = 0; c.commands = 0;
     c.warmth = 1; c.sheltered = false;
     c.pushing = 0; c.pushed = 0; c.stonesHome = 0;
+    c.approach = 0;
     c.hunger = 0.3; c.thirst = 0.3; c.energy = 0.8;
     // Spawn them TOGETHER, near the stones.
     //
