@@ -5,6 +5,7 @@ import { Ears } from "./voice.js";
 import { ProbeSet } from "./probes.js";
 import { CONCEPTS, Lexicon } from "./lexicon.js";
 import { ask, mindStatusLine } from "./mindclient.js";
+import { Planner } from "./planner.js";
 import { NetViz } from "./netviz.js";
 
 const W = () => window.innerWidth;
@@ -1722,6 +1723,78 @@ function updateWeather(dt) {
   rain.position.set(Math.round(camera.position.x), 0, Math.round(camera.position.z));
 }
 
+// ── the two minds ────────────────────────────────────────────────────────
+// Adam is driven by the planner (GPT decides the goal, the body executes).
+// Eve stays pure reflex network. Same world, same senses, side by side — which
+// makes the difference between deliberation and reflex something you can watch
+// rather than something you have to be told.
+//
+// P swaps which one is planned for; O turns the planner off entirely and hands
+// Adam back to his own network.
+const world = {
+  other: (c) => crew.find((o) => o !== c),
+  dist: (c, p) => c.group.position.distanceTo(p),
+  otherDist: (c) => {
+    const o = crew.find((x) => x !== c);
+    return o ? c.group.position.distanceTo(o.group.position) : 999;
+  },
+  otherDoing: (c) => {
+    const o = crew.find((x) => x !== c);
+    if (!o) return "not here";
+    if (!o.alive) return "dead";
+    const bits = [];
+    if (o.pushing > 0.25) bits.push("pushing a stone");
+    else if (stoneUnderHands(o)) bits.push("standing at a stone");
+    if (o.speed > 1.5) bits.push("moving");
+    if (o.hunger > 0.7) bits.push("hungry");
+    if (o.warmth < 0.5) bits.push("cold");
+    return bits.length ? bits.join(", ") : "wandering";
+  },
+  view: () => viewSummary(),
+  raining: () => wet > 0.4,
+  stonesPlaced, stoneCount: () => STONE_COUNT,
+  nearestStone: (c) => stoneUnderHands(c),
+  anyUnplacedStone: () => stones.find((st) => !st.placed) || null,
+  stoneDist: (c) => {
+    let best = Infinity;
+    for (const st of stones) {
+      if (st.placed) continue;
+      best = Math.min(best, c.group.position.distanceTo(st.mesh.position));
+    }
+    return best;
+  },
+  pushRange: () => PUSH_RANGE,
+  shelter: () => SHELTER,
+  human: () => new THREE.Vector3(camera.position.x, 0, camera.position.z),
+  nearestFruit: (c) => {
+    let best = null, bd = Infinity;
+    for (const f of fruits) {
+      if (!f.visible) continue;
+      const d = c.group.position.distanceTo(f.position);
+      if (d < bd) { bd = d; best = f.position; }
+    }
+    return best;
+  },
+  nearestWater: (c) => {
+    let best = null, bd = Infinity;
+    for (const p of pools) {
+      const d = c.group.position.distanceTo(p.position);
+      if (d < bd) { bd = d; best = p.position; }
+    }
+    return best;
+  },
+  foodNear: (c) => fruits.some((f) => f.visible
+    && f.position.distanceTo(c.group.position) < 16),
+  waterNear: (c) => pools.some((p) =>
+    p.position.distanceTo(c.group.position) < 18),
+};
+
+const planner = new Planner(world);
+let plannerOn = true;
+let plannedIdx = 0;              // which creature the planner drives
+
+const plannedCreature = () => (plannerOn ? crew[plannedIdx] : null);
+
 // ── evolution ────────────────────────────────────────────────────────────
 // Neuroevolution with ELITISM. The 2D build lost this and fitness collapsed
 // from 3480 back to 465 because both children were mutated and the champion was
@@ -1823,6 +1896,11 @@ const ears = new Ears((word, said) => {
   // is trained by what actually happens rather than by you pressing G.
   commandIssued(word, crew[focus]);
   flash(word || "?");
+  // The planner UNDERSTANDS language, so give it the raw sentence rather than
+  // the seven-signal reduction. "go stand by the water and wait for me" is
+  // trivial for it and meaningless to the reflex network — that gap is the
+  // entire reason this layer exists.
+  if (plannerOn) planner.heard(said);
   converse(said, crew[focus], word);
 }, (status) => { micStatus = status; micStatusAt = performance.now(); });
 
@@ -1858,6 +1936,11 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyV") { speaking = !speaking;
     if (!speaking) window.speechSynthesis?.cancel();
     flash(speaking ? "thoughts aloud" : "thoughts silent"); }
+  if (e.code === "KeyP") { plannedIdx = (plannedIdx + 1) % crew.length;
+    planner.plan = null; planner.lastSig = "";
+    flash(`planner drives ${crew[plannedIdx].name}`); }
+  if (e.code === "KeyO") { plannerOn = !plannerOn; planner.lastSig = "";
+    flash(plannerOn ? "planner ON" : "planner OFF — reflex only"); }
   if (e.code === "KeyB") { muted = !muted;
     if (muted) window.speechSynthesis?.cancel();
     flash(muted ? "muted" : "unmuted"); }
@@ -1990,6 +2073,29 @@ function updateHud(c, fwd, turn, eat) {
   // The two economies, shown as numbers. Without these you cannot tell whether
   // signalling or obedience is actually being learned, which is the only
   // question that matters here.
+  const pl = document.getElementById("planner");
+  if (pl) {
+    const who = plannedCreature();
+    if (!plannerOn) {
+      pl.textContent = "off — both creatures on reflex only (O to turn on)";
+      pl.style.color = "#5f6f78";
+    } else if (planner.status) {
+      pl.textContent = planner.status;
+      pl.style.color = "#c48a7f";
+    } else if (planner.plan) {
+      const p = planner.plan;
+      pl.textContent =
+        `${who?.name}: ${p.goal.toUpperCase()}${p.invented ? ` (invented "${p.invented}")` : ""}\n`
+        + `"${p.say}"\n${p.why}`
+        + (who?.reflexWanted ? `\nits reflex net wanted: ${who.reflexWanted}` : "")
+        + (planner.thinking ? "\nthinking…" : "");
+      pl.style.color = "#cfe0d4";
+    } else {
+      pl.textContent = planner.thinking ? "thinking…" : "waiting for a first plan…";
+      pl.style.color = "#8fa896";
+    }
+  }
+
   const sh = document.getElementById("shelter");
   if (sh) {
     const n = stonesPlaced();
@@ -2119,9 +2225,24 @@ function tick() {
     c.thought = describe(c, ears.heard);
     c.probes.update(c.brain.aHid, truth);
     c.lexicon.observe(c.saying, conceptFacts(c, truth));
-    for (let k = 0; k < steps; k++) {
-      if (c === me && driving) c.update(dt, fwd, turn, eat);
-      else c.update(dt, out[0], out[1], out[2]);
+    // Who has the wheel?
+    //
+    // The reflex network above ran REGARDLESS and its outputs are still shown —
+    // that is the whole demo. On the planned creature they are simply not the
+    // ones moving the legs, so you can watch a 32-unit net and a planner want
+    // different things in the same body.
+    const planned = c === plannedCreature() && c.alive && !(c === me && driving);
+    if (planned) {
+      planner.think(c);                          // throttled + gated inside
+      const act = planner.drive(c, dt);
+      c.pushing = act.push;
+      for (let k = 0; k < steps; k++) c.update(dt, act.forward, act.turn, 0.9);
+      c.reflexWanted = out[0] > 0.25 ? "move" : out[0] < -0.1 ? "hold" : "still";
+    } else {
+      for (let k = 0; k < steps; k++) {
+        if (c === me && driving) c.update(dt, fwd, turn, eat);
+        else c.update(dt, out[0], out[1], out[2]);
+      }
     }
   }
 

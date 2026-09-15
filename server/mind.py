@@ -57,6 +57,11 @@ URL = BASE if BASE.endswith("/chat/completions") else f"{BASE}/chat/completions"
 # need a frontier model.
 DEFAULT_MODEL = "gpt-4.1-mini" if "openai.com" in BASE else "gemini-3.1-flash-lite"
 MODEL = os.environ.get("MIND_MODEL", DEFAULT_MODEL)
+# The planner is the one call where intelligence actually matters — it decides
+# what the creature DOES. Interpretation and narration stay on the cheap model.
+PLAN_MODEL = os.environ.get(
+    "MIND_PLAN_MODEL",
+    "gpt-5" if "openai.com" in BASE else "gemini-3.1-flash-lite")
 
 # The instruction that keeps this honest. The model is TRANSLATING a readout,
 # not being the creature — and it is told the creature has no language, so it
@@ -180,6 +185,52 @@ Hard rules:
 - Under 14 words per line. No quotation marks, no stage directions."""
 
 
+# The deliberative layer.
+#
+# Everything else in this file TRANSLATES: it reads the creature's state and
+# writes prose about it, and nothing it produces reaches the simulation. This
+# one decides. It is the difference between a subtitle track and a mind.
+#
+# The honesty claim moves rather than disappearing. Before: "a 32-unit network
+# acts, an LLM describes it." Now: "the LLM deliberates, the 32-unit network is
+# the body." Both are true statements; the UI has to say which one is running,
+# and the small net's own opinion is shown alongside so you can watch them
+# disagree.
+#
+# The goal vocabulary is deliberately small and concrete. A planner that can
+# emit arbitrary prose cannot be executed; one that picks from eight verbs can.
+PLAN_SYSTEM = """You are the deliberative mind of a creature in a garden. You decide what it does next. A small reflex network moves its legs; you choose the goal.
+
+You will be given: what its eyes resolve right now, its hunger, thirst and warmth, whether it is raining, where the other creature is and what it is doing, the state of a shelter being built, and anything a human voice has said to it.
+
+Reply with STRICT JSON and nothing else:
+
+{"goal": "...", "target": "...", "say": "...", "why": "..."}
+
+goal must be exactly one of:
+  eat            go to the nearest fruit and eat it
+  drink          go to water and drink
+  push_stone     go to a stone and push it - THIS ONLY WORKS IF BOTH CREATURES PUSH THE SAME STONE AT THE SAME TIME
+  go_shelter     go inside the finished shelter
+  approach_human go to the human who is watching
+  follow_other   go to the other creature
+  wait           stand still
+  explore        wander and look around
+
+target: usually "" - only used for push_stone, where it may be "nearest".
+
+say: ONE short first-person sentence, present tense, what the creature is thinking. Simple and animal. This is spoken aloud.
+
+why: a few words of reasoning, for the human watching. Be specific about what in the state made you choose this.
+
+How to think about it:
+- Needs above 0.7 are urgent. Above 0.9 is an emergency and outranks everything.
+- Warmth FALLS in rain unless sheltered. If it is raining and the shelter is unfinished, building it matters.
+- A stone cannot be moved alone. If you want push_stone, the other creature must be at the same stone - otherwise choose follow_other first, or wait there for it, and SAY something that might bring it over.
+- If the human said something, take it seriously. You understand language; the creature's reflex network does not. Obeying a clear instruction is usually right unless the creature is about to die.
+- Do not thrash. If your last goal is still sensible, keep it."""
+
+
 class RateLimited(Exception):
     """Distinct from a real failure, so the UI can say "busy" instead of "broken"."""
 
@@ -215,18 +266,32 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
 
-    def _gemini(self, system, user, max_tokens=800, tries=5):
+    def _gemini(self, system, user, max_tokens=800, tries=5, model=None):
         """One call, shared by narration and interpretation.
 
         max_tokens 800, not 60: this model spends tokens reasoning before it
         emits anything, and a tight cap starved the answer into fragments like
         "22 (". Output length is enforced by the prompt, not the budget.
         """
+        # gpt-5 and the o-series reject `max_tokens` outright
+        # ("unsupported_parameter") and require `max_completion_tokens`. Picking
+        # by model family means switching models stays a config change rather
+        # than a code change.
+        model = model or MODEL
+        reasoner = model.startswith(("gpt-5", "o1", "o3", "o4"))
+        cap = "max_completion_tokens" if reasoner else "max_tokens"
         payload = {
-            "model": MODEL, "max_tokens": max_tokens,
+            "model": model, cap: max_tokens,
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": user}],
         }
+        if reasoner:
+            # Without this gpt-5 spends the ENTIRE budget thinking and returns
+            # content: "" with finish_reason: length — 1200 tokens in, nothing
+            # out. Measured: default effort burns 1536 reasoning tokens on this
+            # prompt; "low" answers completely in 448. The task is picking one
+            # of eight verbs, not proving a theorem.
+            payload["reasoning_effort"] = os.environ.get("MIND_EFFORT", "low")
         req = urllib.request.Request(
             URL, data=json.dumps(payload).encode(),
             headers={"Authorization": f"Bearer {KEY}",
@@ -290,6 +355,54 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not KEY:
             return self._send(503, {"error": "GEMINI_API_KEY not set"})
+
+        if self.path.rstrip("/") == "/plan":
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                st = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                return self._send(400, {"error": "bad json"})
+            if os.environ.get("MIND_TRACE"):
+                print(f"[plan] {st.get('name')} said={st.get('said')!r} "
+                      f"view={st.get('view')!r}", flush=True)
+            prompt = (
+                f"Creature: {st.get('name')}\n"
+                f"Its eyes resolve: {st.get('view', 'unclear')}\n"
+                f"hunger {st.get('hunger', 0):.2f}  thirst {st.get('thirst', 0):.2f}  "
+                f"warmth {st.get('warmth', 1):.2f}\n"
+                f"raining: {'YES' if st.get('raining') else 'no'}  "
+                f"sheltered: {'yes' if st.get('sheltered') else 'no'}\n"
+                f"shelter: {st.get('stonesPlaced', 0)} of {st.get('stoneCount', 3)} stones placed\n"
+                f"nearest stone: {st.get('stoneDist', 'none')}\n"
+                f"the other creature ({st.get('otherName')}): "
+                f"{st.get('otherDist', '?')} away, {st.get('otherDoing', 'unknown')}\n"
+                f"food in sight: {'yes' if st.get('foodNear') else 'no'}   "
+                f"water in sight: {'yes' if st.get('waterNear') else 'no'}\n"
+                f"human voice: {st.get('said') or '(nothing said)'}\n"
+                f"your previous goal: {st.get('lastGoal') or '(none)'}"
+            )
+            try:
+                raw = self._gemini(PLAN_SYSTEM, prompt, max_tokens=2000,
+                                   model=PLAN_MODEL)
+                # Models wrap JSON in fences often enough that stripping them is
+                # cheaper than a retry.
+                txt = raw.strip()
+                if txt.startswith("```"):
+                    txt = txt.split("```")[1]
+                    if txt.startswith("json"):
+                        txt = txt[4:]
+                plan = json.loads(txt.strip())
+                return self._send(200, {"plan": plan, "prompt": prompt,
+                                        "model": PLAN_MODEL})
+            except QuotaExhausted:
+                return self._send(200, {"plan": None, "quota": True})
+            except RateLimited:
+                return self._send(200, {"plan": None, "busy": True})
+            except json.JSONDecodeError:
+                return self._send(200, {"plan": None,
+                                        "error": "planner did not return JSON"})
+            except Exception as e:
+                return self._send(502, {"error": str(e)[:200]})
 
         if self.path.rstrip("/") == "/dialogue":
             n = int(self.headers.get("Content-Length", 0))
