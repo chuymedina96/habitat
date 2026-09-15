@@ -20,8 +20,12 @@ import { ask, mindStatusLine } from "./mindclient.js";
 import { logEvent } from "./eventlog.js";
 
 export const GOALS = [
-  "eat", "drink", "push_stone", "go_shelter",
-  "approach_human", "follow_other", "wait", "explore",
+  "eat", "drink",
+  // Manipulation. A branch is light enough to carry alone; a stone is not.
+  // Having both means the planner has to weigh "I can do this myself" against
+  // "this needs the other one", which a single-verb world never asked of it.
+  "get_branch", "carry_to_pile", "drop_it", "push_stone",
+  "go_shelter", "approach_human", "follow_other", "wait", "explore",
 ];
 
 export class Planner {
@@ -70,6 +74,8 @@ export class Planner {
       w.stonesPlaced(),
       w.otherDist(c) < 6 ? "near" : "far",
       w.nearestStone(c) ? "stone" : "-",
+      w.carrying(c) ? "holding" : "empty",
+      w.pileCount(),
       this.heardSince ? "SAID" : "-",
       this.plan?.goal ?? "-",
     ].join("/");
@@ -98,6 +104,9 @@ export class Planner {
       food: w.describeTarget(c, w.nearestFruit(c)),
       water: w.describeTarget(c, w.nearestWater(c)),
       shelterAt: w.describeTarget(c, w.shelter()),
+      carrying: w.carrying(c),
+      branch: w.describeTarget(c, w.nearestBranch(c)?.pos ?? null),
+      pileCount: w.pileCount(), branchCount: w.branchCount(),
       humanAt: w.describeTarget(c, w.human()),
       said: said || "",
       lastGoal: this.plan?.goal ?? "",
@@ -161,7 +170,23 @@ export class Planner {
     const goal = this.plan?.goal ?? "explore";
     let target = null, push = 0;
 
+    let act = null;                       // a one-shot world action, if any
+
     switch (goal) {
+      case "get_branch": {
+        const b = w.nearestBranch(c);
+        if (c.carrying) { act = "drop"; break; }      // hands full — put it down
+        if (!b) break;                                 // none left, wander
+        target = b.pos;
+        if (b.dist <= w.carryRange()) { act = "pick"; target = null; }
+        break;
+      }
+      case "carry_to_pile":
+        if (!c.carrying) { target = w.nearestBranch(c)?.pos ?? null; break; }
+        target = w.shelter();
+        if (w.dist(c, target) <= w.pileRange()) { act = "drop"; target = null; }
+        break;
+      case "drop_it":        act = "drop"; break;
       case "eat":            target = w.nearestFruit(c); break;
       case "drink":          target = w.nearestWater(c); break;
       case "go_shelter":     target = w.shelter(); break;
@@ -177,14 +202,14 @@ export class Planner {
         }
         break;
       }
-      case "wait":           return { forward: 0, turn: 0, push: 0 };
+      case "wait":           return { forward: 0, turn: 0, push: 0, act: null };
       default:               break;               // explore
     }
 
     if (!target) {
       // Wander: a slow drift rather than a random walk, which just vibrates.
       this.wander += (Math.random() - 0.5) * dt * 1.5;
-      return { forward: 0.55, turn: Math.sin(this.wander) * 0.5, push };
+      return { forward: 0.55, turn: Math.sin(this.wander) * 0.5, push, act };
     }
 
     const g = c.group.position;
@@ -196,6 +221,6 @@ export class Planner {
     const d = Math.hypot(target.x - g.x, target.z - g.z);
     // Slow down on arrival instead of circling the thing forever.
     const forward = d < 1.4 ? 0 : Math.max(0.25, Math.min(1, 1 - Math.abs(diff) / 2.2));
-    return { forward, turn: -Math.max(-1, Math.min(1, diff * 1.6)), push };
+    return { forward, turn: -Math.max(-1, Math.min(1, diff * 1.6)), push, act };
   }
 }

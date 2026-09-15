@@ -210,7 +210,10 @@ Reply with STRICT JSON and nothing else:
 goal must be exactly one of:
   eat            go to the nearest fruit and eat it
   drink          go to water and drink
-  push_stone     go to a stone and push it - THIS ONLY WORKS IF BOTH CREATURES PUSH THE SAME STONE AT THE SAME TIME
+  get_branch     walk to the nearest loose branch and pick it up. A branch is LIGHT - one creature can carry it alone.
+  carry_to_pile  carry the branch you are holding to the shelter site and add it to the pile
+  drop_it        put down whatever you are carrying, here
+  push_stone     go to a stone and push it. A stone is HEAVY - it only moves if BOTH creatures push the same stone at the same time.
   go_shelter     go inside the finished shelter
   approach_human go to the human who is watching
   follow_other   go to the other creature
@@ -226,6 +229,7 @@ why: a few words of reasoning, for the human watching. Be specific about what in
 How to think about it:
 - Needs above 0.7 are urgent. Above 0.9 is an emergency and outranks everything.
 - Warmth FALLS in rain unless sheltered. If it is raining and the shelter is unfinished, building it matters.
+- You have two kinds of work available and they are NOT the same. A branch is light and you can fetch and stack one entirely on your own, right now, with no help. A stone is heavy and is wasted effort unless the other creature is at the same stone at the same moment. When you are alone, branches are the thing you can actually accomplish.
 - A stone cannot be moved alone. If you want push_stone, the other creature must be at the same stone - otherwise choose follow_other first, or wait there for it, and SAY something that might bring it over.
 - If the human said something, take it seriously. You understand language; the creature's reflex network does not. Obeying a clear instruction is usually right unless the creature is about to die.
 - Do not thrash. If your last goal is still sensible, keep it.
@@ -382,6 +386,10 @@ class Handler(BaseHTTPRequestHandler):
                 f"nearest water: {st.get('water', 'unknown')}\n"
                 f"the shelter site: {st.get('shelterAt', 'unknown')}\n"
                 f"the watching human: {st.get('humanAt', 'unknown')}\n"
+                f"you are carrying: {'a branch' if st.get('carrying') else 'nothing'}\n"
+                f"nearest loose branch: {st.get('branch', 'none in sight')}\n"
+                f"branch pile at the site: {st.get('pileCount', 0)} of "
+                f"{st.get('branchCount', 0)}\n"
                 f"human voice: {st.get('said') or '(nothing said)'}\n"
                 f"your previous goal: {st.get('lastGoal') or '(none)'}\n"
                 f"what you have tried recently: "

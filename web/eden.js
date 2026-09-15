@@ -560,6 +560,7 @@ class Creature {
     this.warmth = 1; this.sheltered = false;
     this.pushing = 0; this.pushed = 0; this.stonesHome = 0;
     this.approach = 0;
+    this.carrying = null; this.stacked = 0;
     this.touchingStone = false;
     this.treeBites = 0; this.brokeAt = null;
     // Head-height camera anchor — this is where first person looks from, so it
@@ -721,7 +722,7 @@ class Creature {
     return this.age * 2 + this.eaten * 25 + this.drunk * 25
          + this.helped * 25 + this.obeyed * 8
          + this.approach                       // scaffolding: see payTheLadder
-         + this.pushed * 30 + this.stonesHome * 60
+         + this.pushed * 30 + this.stonesHome * 60 + this.stacked * 20
          - this.treeBites * TREE_PENALTY;
   }
 }
@@ -1531,6 +1532,109 @@ const roofPanels = [];
   }
 }
 
+// ── things they can pick up ──────────────────────────────────────────────
+// A mind with nothing to manipulate can only narrate. Until now the entire
+// action vocabulary touched the world in exactly one place — pushing a stone —
+// so "form concepts and interface with the environment" had almost no surface
+// to happen on.
+//
+// Two affordances, deliberately different, because that is what makes the
+// choice interesting:
+//
+//   branches   light. One creature carries one, anywhere, alone.
+//   stones     heavy. Immovable except by two pushing together.
+//
+// A planner that can weigh "I can do this alone" against "this needs Eve" is
+// doing something a single-verb world never asked of it.
+const BRANCH_COUNT = 8;
+const CARRY_RANGE = 2.6;
+const PILE_RANGE = 4.0;          // close enough to the site to add to the pile
+
+const branches = [];
+{
+  const mat = new THREE.MeshStandardMaterial({ color: 0x6b5336, roughness: 0.95 });
+  for (let i = 0; i < BRANCH_COUNT; i++) {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.055, 1.7, 5), mat);
+    m.castShadow = true;
+    const a = (i / BRANCH_COUNT) * Math.PI * 2 + 0.4;
+    const r = 11 + (i % 3) * 4;
+    const x = SHELTER.x + Math.cos(a) * r, z = SHELTER.z + Math.sin(a) * r;
+    m.position.set(x, groundY(x, z) + 0.1, z);
+    m.rotation.z = Math.PI / 2;
+    m.rotation.y = Math.random() * 3;
+    scene.add(m);
+    branches.push({ mesh: m, carriedBy: null, inPile: false });
+  }
+}
+
+// The pile. Grows visibly as branches arrive, which is what makes building
+// legible without anything on screen explaining it.
+const pile = { count: 0 };
+
+function branchesInPile() { return pile.count; }
+
+function nearestFreeBranch(c) {
+  let best = null, bd = Infinity;
+  for (const b of branches) {
+    if (b.carriedBy || b.inPile) continue;
+    const d = c.group.position.distanceTo(b.mesh.position);
+    if (d < bd) { bd = d; best = b; }
+  }
+  return best ? { branch: best, dist: bd } : null;
+}
+
+/** Pick up the nearest loose branch, if one is in reach and hands are empty. */
+function tryPickUp(c) {
+  if (c.carrying) return false;
+  const near = nearestFreeBranch(c);
+  if (!near || near.dist > CARRY_RANGE) return false;
+  near.branch.carriedBy = c;
+  c.carrying = near.branch;
+  logEvent("world", `${c.name} picked up a branch`,
+           `${branches.filter((b) => !b.inPile && !b.carriedBy).length} still loose`);
+  return true;
+}
+
+/** Put it down. At the shelter site it joins the pile; elsewhere it just drops. */
+function tryDrop(c) {
+  const b = c.carrying;
+  if (!b) return false;
+  b.carriedBy = null;
+  c.carrying = null;
+  const atSite = c.group.position.distanceTo(SHELTER) < PILE_RANGE;
+  if (atSite) {
+    b.inPile = true;
+    pile.count++;
+    // Stack them: each one sits a little higher than the last, so the pile is
+    // a thing you can see growing rather than a counter.
+    const ring = pile.count % 4, layer = Math.floor((pile.count - 1) / 4);
+    const a = (ring / 4) * Math.PI * 2 + layer * 0.5;
+    b.mesh.position.set(SHELTER.x + Math.cos(a) * 1.1,
+                        groundY(SHELTER.x, SHELTER.z) + 0.12 + layer * 0.22,
+                        SHELTER.z + Math.sin(a) * 1.1);
+    b.mesh.rotation.set(Math.PI / 2, a, 0);
+    c.stacked++;
+    logEvent("world", `${c.name} added a branch to the pile`,
+             `pile ${pile.count}/${BRANCH_COUNT}`);
+    flash(`pile ${pile.count}`);
+  } else {
+    b.mesh.position.copy(c.group.position);
+    b.mesh.position.y = groundY(b.mesh.position.x, b.mesh.position.z) + 0.1;
+    logEvent("world", `${c.name} dropped a branch`);
+  }
+  return true;
+}
+
+/** A carried branch rides along, so carrying is visible from across the garden. */
+function updateCarried() {
+  for (const b of branches) {
+    if (!b.carriedBy) continue;
+    const g = b.carriedBy.group.position;
+    b.mesh.position.set(g.x, g.y + 1.15, g.z);
+    b.mesh.rotation.set(Math.PI / 2, b.carriedBy.heading, 0.25);
+  }
+}
+
 function stonesPlaced() {
   let n = 0;
   for (const st of stones) if (st.placed) n++;
@@ -1772,6 +1876,15 @@ const world = {
     return best;
   },
   pushRange: () => PUSH_RANGE,
+  carryRange: () => CARRY_RANGE,
+  pileRange: () => PILE_RANGE,
+  nearestBranch: (c) => {
+    const n = nearestFreeBranch(c);
+    return n ? { pos: n.branch.mesh.position, dist: n.dist } : null;
+  },
+  carrying: (c) => !!c.carrying,
+  pileCount: () => branchesInPile(),
+  branchCount: () => BRANCH_COUNT,
   shelter: () => SHELTER,
   human: () => new THREE.Vector3(camera.position.x, 0, camera.position.z),
   nearestFruit: (c) => {
@@ -1910,6 +2023,8 @@ function nextGeneration() {
     c.warmth = 1; c.sheltered = false;
     c.pushing = 0; c.pushed = 0; c.stonesHome = 0;
     c.approach = 0;
+    if (c.carrying) { c.carrying.carriedBy = null; c.carrying = null; }
+    c.stacked = 0;
     c.hunger = 0.3; c.thirst = 0.3; c.energy = 0.8;
     // Spawn them TOGETHER, near the stones.
     //
@@ -1983,6 +2098,10 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyV") { speaking = !speaking;
     if (!speaking) window.speechSynthesis?.cancel();
     flash(speaking ? "thoughts aloud" : "thoughts silent"); }
+  if (e.code === "KeyF") {
+    const c = crew[focus];
+    if (c.carrying) tryDrop(c); else if (!tryPickUp(c)) flash("nothing in reach");
+  }
   if (e.code === "KeyP") { plannedIdx = (plannedIdx + 1) % crew.length;
     planner.plan = null; planner.lastSig = "";
     flash(`planner drives ${crew[plannedIdx].name}`); }
@@ -2164,10 +2283,13 @@ function updateHud(c, fwd, turn, eat) {
     sh.textContent =
       `shelter ${bar} ${n}/${STONE_COUNT}`
       + (n === STONE_COUNT ? " — finished" : " — a stone moves only when BOTH push")
+      + `\nbranch pile ${"▮".repeat(pile.count)}${"▯".repeat(BRANCH_COUNT - pile.count)}`
+      + ` ${pile.count}/${BRANCH_COUNT} — one creature can carry a branch alone`
       + `\n${raining ? "RAINING" : "dry"}  ·  `
       + crew.map((c) => `${c.name} warmth ${(c.warmth * 100).toFixed(0)}%`
           + (c.sheltered ? " (sheltered)" : "")
-          + (c.pushing > 0.25 ? " pushing" : "")).join("   ");
+          + (c.pushing > 0.25 ? " pushing" : "")
+          + (c.carrying ? " carrying" : "")).join("   ");
     sh.style.color = raining && stonesPlaced() < STONE_COUNT ? "#c4a97f" : "#8fa896";
   }
 
@@ -2235,6 +2357,7 @@ function tick() {
   lastDt = dt;
   updateWeather(dt);
   updateStones(dt);
+  updateCarried();
   const me = crew[focus];
   // Vision before thinking: the brain must eat this frame's pixels.
   acc += dt;
@@ -2306,6 +2429,11 @@ function tick() {
       planner.think(c);                          // throttled + gated inside
       const act = planner.drive(c, dt);
       c.pushing = act.push;
+      // One-shot world actions. Attempted rather than asserted: pick_up fails
+      // if nothing is in reach, which is information the planner sees next tick
+      // through `carrying` rather than something to pretend succeeded.
+      if (act.act === "pick") tryPickUp(c);
+      else if (act.act === "drop") tryDrop(c);
       for (let k = 0; k < steps; k++) c.update(dt, act.forward, act.turn, 0.9);
       c.reflexWanted = out[0] > 0.25 ? "move" : out[0] < -0.1 ? "hold" : "still";
     } else {
