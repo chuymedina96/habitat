@@ -25,7 +25,11 @@ const CACHE_MAX = 400;
 
 // Per-kind minimum gap. Conversation is user-driven and should feel immediate;
 // narration is on a timer and can be lazy.
-const THROTTLE = { interpret: 0, converse: 0, dialogue: 2500, narrate: 5000 };
+// 2500 was a machine's idea of conversation: the second line landed before the
+// first had been read, and they re-described an unchanged scene every few
+// seconds. An exchange between two creatures is not a stream — it should land,
+// be read, and leave a silence.
+const THROTTLE = { interpret: 0, converse: 0, dialogue: 14000, narrate: 8000 };
 
 // Which kinds are worth caching. Interpretation is a pure function of the
 // phrase — people repeat themselves constantly and paying twice is silly.

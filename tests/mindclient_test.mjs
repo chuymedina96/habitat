@@ -131,7 +131,10 @@ await test("the throttle opens again once the interval passes", async () => {
   const api = reset();
   respond = async () => ({ text: "x" });
   await api.ask("dialogue", { a: 1 });
-  clock += 3000;                        // past the 2500ms dialogue gap
+  // Past the dialogue gap. Deliberately generous rather than pinned to the
+  // exact constant: the interval is a pacing choice that will be tuned, and a
+  // test that fails every time someone slows the conversation down is noise.
+  clock += 60000;
   await api.ask("dialogue", { a: 2 });
   eq(calls.length, 2, "network calls");
 });

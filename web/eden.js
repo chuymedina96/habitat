@@ -544,6 +544,7 @@ class Creature {
     this.alive = true;
     this.probes = new ProbeSet(N_HIDDEN);
     this.age = 0; this.eaten = 0; this.drunk = 0; this.tree = false;
+    this.helped = 0; this.obeyed = 0; this.commands = 0;
     this.treeBites = 0; this.brokeAt = null;
     // Head-height camera anchor — this is where first person looks from, so it
     // moves with the walk bob and the view feels like a body rather than a drone.
@@ -606,6 +607,7 @@ class Creature {
           f.visible = false;
           this.hunger = Math.max(0, this.hunger - 0.42);
           this.eaten++;
+          creditSignaller(this, "food");    // did the other one point this out?
           // Regrow elsewhere; a garden that strips bare stops teaching.
           setTimeout(() => {
             const x = (Math.random() - 0.5) * SIZE * 0.8;
@@ -645,7 +647,10 @@ class Creature {
     if (inWater) {
       this.thirst = Math.max(0, this.thirst - dt * 0.6);
       // Count one drink per visit, not sixty a second.
-      if (!this._drinking) { this.drunk++; this._drinking = true; }
+      if (!this._drinking) {
+        this.drunk++; this._drinking = true;
+        creditSignaller(this, "water");
+      }
     } else {
       this._drinking = false;
     }
@@ -665,7 +670,18 @@ class Creature {
     // incentive to break is not a rule, it is a fact about the map — so the
     // penalty is real but survivable, and the question becomes WHEN a creature
     // decides it is worth paying.
+    //
+    // `helped` is what makes communication worth anything. Until it existed the
+    // channel between them was real but pointless: a creature that signalled
+    // usefully survived no better than one that babbled, so the units fired as
+    // a side effect of state and never became a message. Credit is worth a
+    // whole meal (25) because the signaller pays a real cost — it is standing
+    // near food announcing it instead of eating.
+    //
+    // `obeyed` is the other half of the same idea. A voice from outside means
+    // nothing to a network until obeying it pays.
     return this.age * 2 + this.eaten * 25 + this.drunk * 25
+         + this.helped * 25 + this.obeyed * 8
          - this.treeBites * TREE_PENALTY;
   }
 }
@@ -1080,7 +1096,7 @@ function speakThought(c) {
 // The honesty rule holds: the firing is theirs, the word for each unit was
 // MEASURED by the lexicon rather than assigned, and the correlation strength
 // travels with it so a unit that means nothing is voiced as meaning nothing.
-let dialogue = [], dialogueAt = 0, dialogueFrom = "";
+let dialogue = [], dialogueAt = 0, dialogueFrom = "", lastExchangeSig = "";
 const SPEAK_THRESHOLD = 0.35;      // below this a unit is not really firing
 const HEAR_THRESHOLD  = 0.10;      // below this nothing arrived
 
@@ -1097,12 +1113,38 @@ async function exchange() {
   // Somebody has to actually be saying something.
   if (A.strength < SPEAK_THRESHOLD && B.strength < SPEAK_THRESHOLD) return;
 
+  // What each one can actually see right now, which is what separates a message
+  // from noise. Cheap: a bounded scan of fruit and pools, O(fruits + pools).
+  const sees = (c) => ({
+    food: fruits.some((f) => f.visible && f.position.distanceTo(c.group.position) < 14),
+    water: pools.some((p) => p.position.distanceTo(c.group.position) < 16),
+  });
+  const aSees = sees(a), bSees = sees(b);
+
   const dist = a.group.position.distanceTo(b.group.position);
   const gain = Math.max(0, 1 - dist / 30);        // same falloff the senses use
   const heardByB = A.strength * gain, heardByA = B.strength * gain;
   if (heardByA < HEAR_THRESHOLD && heardByB < HEAR_THRESHOLD) return;
 
+  // Record each side's signal for fitness credit. This runs whether or not the
+  // exchange is translated — the economics must not depend on an API call.
+  noteSignal(a, A.strength, aSees.food, aSees.water, heardByB);
+  noteSignal(b, B.strength, bSees.food, bSees.water, heardByA);
+
   const mA = a.lexicon.meaning(A.unit), mB = b.lexicon.meaning(B.unit);
+
+  // Nothing new to say? Then say nothing.
+  //
+  // Asking on a timer alone meant re-describing an unchanged scene every few
+  // seconds — "the tree is green, the tree is brown" — which reads as two
+  // creatures stuck in a loop rather than two creatures talking. A signature of
+  // the exchange gates it: who is saying which unit, roughly how loud, and
+  // whether they are near or far. Same signature, same conversation, no call.
+  const sig = [A.unit, B.unit,
+               Math.round(A.strength * 3), Math.round(B.strength * 3),
+               dist < 12 ? "near" : "far"].join("/");
+  if (sig === lastExchangeSig) return;
+  lastExchangeSig = sig;
   const d = await ask("dialogue", {
     a: { name: a.name, hunger: a.hunger, thirst: a.thirst, view: viewSummary(),
          unit: A.unit, strength: A.strength, word: mA.word, r: mA.r, lit: litCount(a) },
@@ -1121,12 +1163,161 @@ async function exchange() {
     + ` · ${b.name} unit ${B.unit} @${B.strength.toFixed(2)} → "${mB.word}" r=${mB.r.toFixed(2)}`
     + ` · ${dist.toFixed(0)}m apart, heard ${heardByB.toFixed(2)}/${heardByA.toFixed(2)}`;
 
-  if (!muted) {
-    for (const line of dialogue) {
-      const who = line.startsWith(b.name) ? b : a;
-      sayOutLoud(line.replace(/^\w+:\s*/, ""), who);
-    }
+  // Turn-taking. sayOutLoud cancels whatever is speaking, so firing both lines
+  // at once meant the second one talked over the first and only Eve was ever
+  // heard. The reply waits for the question to finish, with a beat between.
+  if (!muted) speakInTurn(dialogue, a, b);
+}
+
+// Speak a two-line exchange as an exchange: one voice, a pause, then the other.
+function speakInTurn(lines, a, b) {
+  if (!window.speechSynthesis || !lines.length) return;
+  window.speechSynthesis.cancel();
+  let i = 0;
+  const next = () => {
+    if (i >= lines.length || muted) return;
+    const line = lines[i++];
+    const who = line.startsWith(b.name) ? b : a;
+    const u = new SpeechSynthesisUtterance(line.replace(/^\w+:\s*/, ""));
+    u.pitch = who.name === "Eve" ? 1.35 : 0.8;
+    u.rate = 0.95;                      // unhurried; these are not announcers
+    // A beat before the answer. Without it the reply treads on the question.
+    u.onend = () => setTimeout(next, 700);
+    window.speechSynthesis.speak(u);
+  };
+  next();
+}
+
+// ── does signalling pay? ─────────────────────────────────────────────────
+// Until now: no. The channel carried real activations between them, but fitness
+// came only from eating, drinking and surviving, so a creature that signalled
+// something useful did no better than one firing units at random. Nothing could
+// select for meaning, and the lexicon was measuring correlations that would
+// never sharpen into a message.
+//
+// This credits INFORMATIVE signalling specifically. A creature earns when:
+//
+//   it was emitting a unit above threshold, AND
+//   it could actually see food or water at the time, AND
+//   the other was close enough to receive it, AND
+//   the other then ate or drank shortly after.
+//
+// All four are required, which is what separates a message from babble: babble
+// fails the "could see food" test, and a signal nobody is near enough to hear
+// fails the third. The cost is real too — the signaller is standing next to
+// food announcing it rather than eating it — so this is a genuine trade, not
+// free points.
+//
+// Memory is O(1) per creature: one small record, overwritten, never a log.
+const SIGNAL_MEMORY_MS = 6000;      // how long a signal stays creditable
+const SIGNAL_MIN = 0.35;            // below this nothing is really being sent
+
+function noteSignal(c, strength, sawFood, sawWater, heardByOther) {
+  if (strength < SIGNAL_MIN || heardByOther < HEAR_THRESHOLD) return;
+  if (!sawFood && !sawWater) return;          // announcing nothing is not a message
+  c.lastSignal = { at: performance.now(), sawFood, sawWater };
+}
+
+// Called when a creature eats or drinks. If the OTHER one told it so, pay them.
+function creditSignaller(eater, kind) {
+  const other = crew.find((o) => o !== eater);
+  const sig = other?.lastSignal;
+  if (!sig) return;
+  if (performance.now() - sig.at > SIGNAL_MEMORY_MS) return;
+  if (kind === "food" && !sig.sawFood) return;
+  if (kind === "water" && !sig.sawWater) return;
+  other.helped++;
+  other.lastSignal = null;                    // one meal, one credit
+  helpLog.push({ who: other.name, to: eater.name, kind, at: performance.now() });
+  if (helpLog.length > 40) helpLog.shift();   // bounded; this is a HUD readout
+}
+
+const helpLog = [];
+
+// ── obedience has to pay ─────────────────────────────────────────────────
+// A word arriving as input neurons is the honest design — if "come" moved the
+// creature, your voice would be a remote control and would demonstrate nothing.
+// But the consequence is that a creature has no reason to care what you mean,
+// and pressing G by hand after every command is not training, it is puppetry
+// with extra steps.
+//
+// So: issue a command, and the world itself judges compliance. Approach within
+// the window and the weights that were active get reinforced; ignore it and
+// they get nudged the other way. That is clicker training, automated, and it is
+// exactly how obedience is taught to an animal that does not speak your
+// language.
+//
+// The score underneath is the honest readout. It should start near chance and
+// climb, and if it never climbs, that is a real result about how much a
+// 20,000-parameter network can learn from a voice.
+const OBEY_WINDOW_MS = 5000;
+const OBEY_APPROACH = 1.5;      // metres of closing that counts as coming
+
+let pending = null;             // one command at a time; O(1), nothing to leak
+const obeyLog = [];             // bounded ring for the HUD
+
+function groundPointOfViewer() {
+  // "Come here" means come to whoever is watching — the position the camera is
+  // looking from, flattened to the ground.
+  return new THREE.Vector3(camera.position.x, 0, camera.position.z);
+}
+
+function commandIssued(word, c) {
+  if (!["come", "stop", "eat", "follow"].includes(word)) return;
+  // A new command while one is still open used to drop the old one silently,
+  // so a creature that ignored "come" was never told. Judge it first — but only
+  // if it had a fair chance. Changing your mind within a second or so is you
+  // correcting yourself, not the creature disobeying.
+  if (pending && performance.now() - pending.at > OBEY_WINDOW_MS * 0.5) {
+    judgeObedience(true);
   }
+  pending = null;
+  const here = groundPointOfViewer();
+  const g = c.group.position;
+  pending = {
+    word, who: c, at: performance.now(),
+    startDist: Math.hypot(g.x - here.x, g.z - here.z),
+    startEaten: c.eaten,
+  };
+  c.commands++;
+}
+
+function judgeObedience(force = false) {
+  if (!pending) return;
+  const { word, who: c, at, startDist, startEaten } = pending;
+  const elapsed = performance.now() - at;
+  const here = groundPointOfViewer();
+  const g = c.group.position;
+  const dist = Math.hypot(g.x - here.x, g.z - here.z);
+
+  let complied = null;                         // null = still deciding
+  if (word === "come") {
+    if (startDist - dist > OBEY_APPROACH) complied = true;
+  } else if (word === "follow") {
+    if (elapsed > OBEY_WINDOW_MS * 0.6 && dist <= startDist + 0.5) complied = true;
+  } else if (word === "stop") {
+    if (elapsed > 1200 && c.speed < 0.5) complied = true;
+  } else if (word === "eat") {
+    if (c.eaten > startEaten) complied = true;
+  }
+
+  if (complied === null && elapsed < OBEY_WINDOW_MS && !force) return;
+  if (complied === null) complied = false;     // the window closed unheeded
+
+  // Reinforce the weights that were active. This is the same nudge G and N
+  // apply by hand — the only difference is that the world is pressing the key.
+  c.brain.reinforce(complied ? +1 : -1);
+  if (complied) c.obeyed++;
+  obeyLog.push({ word, ok: complied, at: performance.now() });
+  if (obeyLog.length > 30) obeyLog.shift();
+  flash(complied ? `obeyed "${word}"` : `ignored "${word}"`);
+  pending = null;
+}
+
+/** Rolling compliance, or null before there is anything to report. */
+function obedienceRate() {
+  if (obeyLog.length < 3) return null;
+  return obeyLog.filter((o) => o.ok).length / obeyLog.length;
 }
 
 // ── evolution ────────────────────────────────────────────────────────────
@@ -1187,6 +1378,7 @@ function nextGeneration() {
     c.brain = i === 0 ? source.clone() : source.clone().mutate();
     c.alive = true;
     c.age = 0; c.eaten = 0; c.drunk = 0; c.tree = false;
+    c.helped = 0; c.obeyed = 0; c.commands = 0;
     c.hunger = 0.3; c.thirst = 0.3; c.energy = 0.8;
     const a = Math.random() * 6.28, r = 6 + Math.random() * 10;
     c.group.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
@@ -1202,6 +1394,9 @@ const ears = new Ears((word, said) => {
   // the weights that were active a moment ago are the ones being judged.
   if (word === "good") crew[focus].brain.reinforce(+1);
   if (word === "no" || word === "dont") crew[focus].brain.reinforce(-1);
+  // come / stop / eat / follow open a window the world will judge, so obedience
+  // is trained by what actually happens rather than by you pressing G.
+  commandIssued(word, crew[focus]);
   flash(word || "?");
   converse(said, crew[focus], word);
 }, (status) => { micStatus = status; micStatusAt = performance.now(); });
@@ -1355,6 +1550,7 @@ function updateHud(c, fwd, turn, eat) {
   // Throttled inside the client (one call per 2.5s max), so calling it every
   // HUD tick costs a map lookup and a comparison, not a request.
   exchange();
+  judgeObedience();     // O(1); resolves at most one open command
 
   const dl = document.getElementById("dialogue");
   if (dl) {
@@ -1364,6 +1560,22 @@ function updateHud(c, fwd, turn, eat) {
     dl.style.color = fresh ? "#cfe0d4" : "#5f6f78";
     const df = document.getElementById("dialogue-from");
     if (df) df.textContent = dialogue.length && fresh ? dialogueFrom : "";
+  }
+
+  // The two economies, shown as numbers. Without these you cannot tell whether
+  // signalling or obedience is actually being learned, which is the only
+  // question that matters here.
+  const sc = document.getElementById("society");
+  if (sc) {
+    const rate = obedienceRate();
+    const recent = helpLog.slice(-3).map((h) =>
+      `${h.who} → ${h.to} (${h.kind})`).join(" · ");
+    sc.textContent =
+      `helped: ${crew.map((c) => `${c.name} ${c.helped}`).join("  ")}`
+      + `   ·   obeyed: ${crew.map((c) => `${c.name} ${c.obeyed}/${c.commands}`).join("  ")}`
+      + (rate === null ? "   ·   obedience: not enough commands yet"
+                       : `   ·   obedience: ${(rate * 100).toFixed(0)}% of last ${obeyLog.length}`)
+      + (recent ? `\n${recent}` : "");
   }
 
   const rp = document.getElementById("reply");
