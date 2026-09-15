@@ -13,14 +13,41 @@ anything faster.
 
 import json
 import os
+import random
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-KEY = os.environ.get("GEMINI_API_KEY", "")
-MODEL = os.environ.get("MIND_MODEL", "gemini-3.6-flash")
-URL = ("https://generativelanguage.googleapis.com/v1beta/openai/"
-       "chat/completions")
+# Provider-agnostic on purpose.
+#
+# Everything below speaks the OpenAI chat-completions protocol. Gemini is used
+# through its OpenAI-compatible shim (hence the /openai in the default URL), so
+# pointing this at OpenAI, Groq, Together or a local llama.cpp server is a URL
+# and a model name — no code change.
+#
+#   Gemini (default):
+#       GEMINI_API_KEY=... python3 server/mind.py
+#
+#   OpenAI:
+#       MIND_API_KEY=sk-... \
+#       MIND_BASE_URL=https://api.openai.com/v1 \
+#       MIND_MODEL=gpt-5 python3 server/mind.py
+#
+#   Anything else OpenAI-compatible:
+#       MIND_BASE_URL=http://localhost:11434/v1 MIND_MODEL=llama3 ...
+KEY = (os.environ.get("MIND_API_KEY")
+       or os.environ.get("OPENAI_API_KEY")
+       or os.environ.get("GEMINI_API_KEY", ""))
+BASE = os.environ.get(
+    "MIND_BASE_URL",
+    "https://generativelanguage.googleapis.com/v1beta/openai",
+).rstrip("/")
+# A base URL is what every other tool asks for, but a few people paste the full
+# completions path. Accept either rather than failing with a 404 they cannot
+# read.
+URL = BASE if BASE.endswith("/chat/completions") else f"{BASE}/chat/completions"
+DEFAULT_MODEL = "gpt-5" if "openai.com" in BASE else "gemini-3.6-flash"
+MODEL = os.environ.get("MIND_MODEL", DEFAULT_MODEL)
 
 # The instruction that keeps this honest. The model is TRANSLATING a readout,
 # not being the creature — and it is told the creature has no language, so it
@@ -108,6 +135,16 @@ class RateLimited(Exception):
     """Distinct from a real failure, so the UI can say "busy" instead of "broken"."""
 
 
+class QuotaExhausted(Exception):
+    """The daily allowance is gone — retrying cannot help.
+
+    Gemini's free tier is 20 requests PER DAY per model, and it reports that as
+    429, the same code it uses for "slow down". Treating them alike meant five
+    retries against a limit that will not reset for hours, which burned the
+    remaining budget faster and showed the user a blank reply with no reason.
+    """
+
+
 _last = {"t": 0.0}
 _interp_cache = {}
 MIN_GAP = 2.5      # seconds between upstream calls, total
@@ -129,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
 
-    def _gemini(self, system, user, max_tokens=800, tries=3):
+    def _gemini(self, system, user, max_tokens=800, tries=5):
         """One call, shared by narration and interpretation.
 
         max_tokens 800, not 60: this model spends tokens reasoning before it
@@ -145,19 +182,58 @@ class Handler(BaseHTTPRequestHandler):
             URL, data=json.dumps(payload).encode(),
             headers={"Authorization": f"Bearer {KEY}",
                      "Content-Type": "application/json"})
-        # 429 is routine on a free tier, not an outage. Back off and retry
-        # rather than surfacing "Too Many Requests" to someone who is just
-        # talking to a creature.
+        # Everything transient gets retried, not just 429.
+        #
+        # This endpoint returns 503 ("model overloaded") on roughly two calls in
+        # three, and the original code retried ONLY 429 — so talking to a
+        # creature failed most of the time and looked like the feature was
+        # broken rather than the upstream being busy. 500/502/503/504 and read
+        # timeouts are all the same situation: try again shortly.
+        RETRY_CODES = {429, 500, 502, 503, 504}
+        last = None
         for attempt in range(tries):
             try:
-                with urllib.request.urlopen(req, timeout=20) as r:
-                    return json.loads(r.read())["choices"][0]["message"]["content"].strip()
-            except urllib.error.HTTPError as e:
-                if e.code == 429 and attempt < tries - 1:
-                    time.sleep(1.5 * (attempt + 1))
+                with urllib.request.urlopen(req, timeout=25) as r:
+                    msg = json.loads(r.read())["choices"][0]["message"]
+                    text = (msg.get("content") or "").strip()
+                # An empty completion is a FAILURE, not an answer. This model
+                # spends tokens reasoning before it emits anything and
+                # occasionally returns content: null, which used to sail
+                # through as success and surface as a blank reply on screen.
+                # Treat it like any other transient miss and try again.
+                if text:
+                    return text
+                if attempt < tries - 1:
+                    time.sleep(0.5 + random.uniform(0, 0.4))
                     continue
-                raise RateLimited() if e.code == 429 else e
-        raise RateLimited()
+                raise RateLimited()
+            except urllib.error.HTTPError as e:
+                last = e
+                if e.code == 429:
+                    # Read the body: a per-minute throttle is worth retrying,
+                    # a daily quota is not.
+                    try:
+                        body = e.read().decode()[:2000]
+                    except Exception:
+                        body = ""
+                    if "RESOURCE_EXHAUSTED" in body or "free_tier" in body \
+                       or "exceeded your current quota" in body:
+                        raise QuotaExhausted(body[:400])
+                if e.code in RETRY_CODES and attempt < tries - 1:
+                    # Jittered backoff: two creatures retrying in lockstep is
+                    # how a busy upstream stays busy.
+                    time.sleep((0.8 * (2 ** attempt)) + random.uniform(0, 0.4))
+                    continue
+                if e.code in RETRY_CODES:
+                    raise RateLimited()
+                raise
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                last = e
+                if attempt < tries - 1:
+                    time.sleep((0.8 * (2 ** attempt)) + random.uniform(0, 0.4))
+                    continue
+                raise RateLimited()
+        raise RateLimited() from last
 
     def do_POST(self):
         if not KEY:
@@ -187,6 +263,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return self._send(200, {"text": self._gemini(CONVERSE_SYSTEM, prompt),
                                         "prompt": prompt})
+            except QuotaExhausted:
+                return self._send(200, {"text": "", "quota": True})
             except RateLimited:
                 return self._send(200, {"text": "", "busy": True})
             except Exception as e:
@@ -212,6 +290,8 @@ class Handler(BaseHTTPRequestHandler):
                 if word not in ("come", "stop", "eat", "follow", "no", "good",
                                 "dont", "none"):
                     word = "none"
+            except QuotaExhausted:
+                return self._send(200, {"word": "none", "quota": True})
             except RateLimited:
                 return self._send(200, {"word": "none", "busy": True})
             except Exception as e:
@@ -251,6 +331,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"mind proxy on http://127.0.0.1:8421  model={MODEL}  "
-          f"key={'set' if KEY else 'MISSING'}")
+    print("mind proxy on http://127.0.0.1:8421", flush=True)
+    print(f"  provider  {URL}", flush=True)
+    print(f"  model     {MODEL}", flush=True)
+    print(f"  key       {'set (' + KEY[:6] + '…)' if KEY else 'MISSING'}", flush=True)
     HTTPServer(("127.0.0.1", 8421), Handler).serve_forever()

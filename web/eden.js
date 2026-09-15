@@ -849,6 +849,13 @@ function groundTruth(c) {
 // technically true and useless. Now the creature answers, confused, because a
 // creature that hears a sound it does not understand HAS an experience and the
 // point is to show it.
+// Declared here, above their first use in converse(). Putting them down beside
+// speakThought() left `muted` read ~85 lines before its `let` — safe only
+// because converse() runs later, and this file has already shipped a blank page
+// once from a value read before its declaration.
+let speaking = false;          // V — narrate idle thoughts continuously
+let muted = false;             // B — silence everything, replies included
+
 let reply = "", replyBusy = false, replyAt = 0;
 
 async function converse(said, c, signal) {
@@ -869,10 +876,20 @@ async function converse(said, c, signal) {
       }),
     });
     const d = await r.json();
-    reply = d.busy ? "(the translator is rate-limited — try again in a moment)"
-          : d.text || "…";
+    // Three different silences, told apart. "Nothing happened" is the worst
+    // possible answer when the cause is a spent daily quota that will not
+    // recover for hours.
+    reply = d.quota
+        ? "(the AI's free daily quota is used up — 20 requests/day. Add a paid key to keep talking.)"
+      : d.busy
+        ? "(the translator is busy — try again in a moment)"
+      : d.text || "…";
     replyAt = performance.now();
-    if (speaking && d.text) sayOutLoud(d.text, c);
+    // A reply is always spoken, even with ambient narration off. You asked it
+    // something directly — an answer that only appears as text is not a
+    // conversation, it is a log. `speaking` (V) governs the separate thing:
+    // idle thought narration, which is chatter and stays opt-in.
+    if (!muted && d.text) sayOutLoud(d.text, c);
   } catch {
     reply = "(mind server not running)";
   }
@@ -956,11 +973,10 @@ async function narrate(c, heardWord) {
 // Throttled hard and only on CHANGE. A creature narrating every frame is
 // unlistenable, and speaking an unchanged thought makes it sound like a stuck
 // recording rather than a mind.
-let speaking = false;
 let lastSpoken = "", lastSpokeAt = 0;
 
 function speakThought(c) {
-  if (!speaking || !window.speechSynthesis) return;
+  if (!speaking || muted || !window.speechSynthesis) return;
   const now = performance.now();
   if (c.thought === lastSpoken || now - lastSpokeAt < 4500) return;
   if (window.speechSynthesis.speaking) return;    // never queue up a backlog
@@ -1080,7 +1096,11 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyT") turbo = !turbo;
   if (e.code === "KeyL") narrating = !narrating;
   if (e.code === "KeyV") { speaking = !speaking;
-    if (!speaking) window.speechSynthesis?.cancel(); }
+    if (!speaking) window.speechSynthesis?.cancel();
+    flash(speaking ? "thoughts aloud" : "thoughts silent"); }
+  if (e.code === "KeyB") { muted = !muted;
+    if (muted) window.speechSynthesis?.cancel();
+    flash(muted ? "muted" : "unmuted"); }
   if (e.code === "KeyR") { localStorage.removeItem("eden.best");
     bestBrain = null; bestFitness = 0; generation = 0; nextGeneration(); }
   if (e.code === "KeyH") document.getElementById("hud").classList.toggle("hidden");
