@@ -228,7 +228,9 @@ How to think about it:
 - Warmth FALLS in rain unless sheltered. If it is raining and the shelter is unfinished, building it matters.
 - A stone cannot be moved alone. If you want push_stone, the other creature must be at the same stone - otherwise choose follow_other first, or wait there for it, and SAY something that might bring it over.
 - If the human said something, take it seriously. You understand language; the creature's reflex network does not. Obeying a clear instruction is usually right unless the creature is about to die.
-- Do not thrash. If your last goal is still sensible, keep it."""
+- Do not thrash. If your last goal is still sensible, keep it.
+- Look at what you have tried recently. If you have picked the same goal repeatedly and the situation has not improved, it is not working — try something else and say so in `why`.
+- Distances are given with bearings. Something 3m straight ahead is reachable now; something 30m behind it is a journey."""
 
 
 class RateLimited(Exception):
@@ -376,10 +378,15 @@ class Handler(BaseHTTPRequestHandler):
                 f"nearest stone: {st.get('stoneDist', 'none')}\n"
                 f"the other creature ({st.get('otherName')}): "
                 f"{st.get('otherDist', '?')} away, {st.get('otherDoing', 'unknown')}\n"
-                f"food in sight: {'yes' if st.get('foodNear') else 'no'}   "
-                f"water in sight: {'yes' if st.get('waterNear') else 'no'}\n"
+                f"nearest fruit: {st.get('food', 'unknown')}\n"
+                f"nearest water: {st.get('water', 'unknown')}\n"
+                f"the shelter site: {st.get('shelterAt', 'unknown')}\n"
+                f"the watching human: {st.get('humanAt', 'unknown')}\n"
                 f"human voice: {st.get('said') or '(nothing said)'}\n"
-                f"your previous goal: {st.get('lastGoal') or '(none)'}"
+                f"your previous goal: {st.get('lastGoal') or '(none)'}\n"
+                f"what you have tried recently: "
+                + (", ".join(f"{h.get('goal')} ({h.get('when')})"
+                             for h in (st.get('recent') or [])) or "nothing yet")
             )
             try:
                 raw = self._gemini(PLAN_SYSTEM, prompt, max_tokens=2000,

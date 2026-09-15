@@ -1792,6 +1792,20 @@ const world = {
     }
     return best;
   },
+  // "4m to the left" beats "food: yes" — a bearing is something a planner can
+  // turn into a decision, a boolean is something it can only acknowledge.
+  describeTarget: (c, p) => {
+    if (!p) return "none in sight";
+    const g = c.group.position;
+    const d = Math.hypot(p.x - g.x, p.z - g.z);
+    let rel = Math.atan2(p.x - g.x, p.z - g.z) - c.heading;
+    while (rel > Math.PI) rel -= Math.PI * 2;
+    while (rel < -Math.PI) rel += Math.PI * 2;
+    const dir = Math.abs(rel) < 0.5 ? "straight ahead"
+              : Math.abs(rel) > 2.4 ? "behind it"
+              : rel > 0 ? "to the right" : "to the left";
+    return `${d.toFixed(0)}m ${dir}`;
+  },
   foodNear: (c) => fruits.some((f) => f.visible
     && f.position.distanceTo(c.group.position) < 16),
   waterNear: (c) => pools.some((p) =>
@@ -1800,9 +1814,30 @@ const world = {
 
 const planner = new Planner(world);
 let plannerOn = true;
+// Who last had the wheel, so a change is announced rather than inferred. The
+// planner being silently blocked cost a whole session of "it says it is
+// strategizing but nothing happens".
+let lastDriver = "";
 let plannedIdx = 0;              // which creature the planner drives
 
-const plannedCreature = () => (plannerOn ? crew[plannedIdx] : null);
+// Whichever creature YOU are not controlling.
+//
+// This was `crew[plannedIdx]` with plannedIdx defaulting to 0 — the same
+// creature `driving` hands to the keyboard, and `driving` defaults to true. So
+// the guard `!(c === me && driving)` was false every frame and the planner
+// never once moved a body. It planned, it logged, it narrated its reasoning,
+// and none of it could reach the simulation: exactly the symptom of "the
+// interface says it's strategizing but I don't see it happening".
+//
+// Asking for a fixed index was the mistake. What is actually wanted is "the one
+// the human is not holding", which cannot fall out of sync with `driving`.
+const plannedCreature = () => {
+  if (!plannerOn) return null;
+  const human = driving ? crew[focus] : null;
+  const pick = crew[plannedIdx];
+  if (pick !== human) return pick;
+  return crew.find((c) => c !== human) ?? null;    // hand the planner the other one
+};
 
 // ── evolution ────────────────────────────────────────────────────────────
 // Neuroevolution with ELITISM. The 2D build lost this and fitness collapsed
@@ -2110,7 +2145,8 @@ function updateHud(c, fwd, turn, eat) {
     } else if (planner.plan) {
       const p = planner.plan;
       pl.textContent =
-        `${who?.name}: ${p.goal.toUpperCase()}${p.invented ? ` (invented "${p.invented}")` : ""}\n`
+        `DRIVING ${who?.name} — ${p.goal.toUpperCase()}`
+        + `${p.invented ? ` (invented "${p.invented}")` : ""}\n`
         + `"${p.say}"\n${p.why}`
         + (who?.reflexWanted ? `\nits reflex net wanted: ${who.reflexWanted}` : "")
         + (planner.thinking ? "\nthinking…" : "");
@@ -2256,7 +2292,17 @@ function tick() {
     // that is the whole demo. On the planned creature they are simply not the
     // ones moving the legs, so you can watch a 32-unit net and a planner want
     // different things in the same body.
-    const planned = c === plannedCreature() && c.alive && !(c === me && driving);
+    const planned = c === plannedCreature() && c.alive;
+    if (c === crew[0]) {
+      const who = plannerOn
+        ? `${plannedCreature()?.name ?? "nobody"} (planner)`
+          + (driving ? ` · you drive ${crew[focus].name}` : "")
+        : "reflex nets only";
+      if (who !== lastDriver) {
+        lastDriver = who;
+        logEvent("world", `control: ${who}`);
+      }
+    }
     if (planned) {
       planner.think(c);                          // throttled + gated inside
       const act = planner.drive(c, dt);

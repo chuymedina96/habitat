@@ -39,6 +39,13 @@ export class Planner {
     this.status = "";
     this.heardSince = null;    // something you said, not yet planned against
     this.wander = Math.random() * 6.28;
+    // What it already tried, and whether it worked.
+    //
+    // Every call was stateless except for lastGoal, so it could not notice that
+    // a plan was not working — it would re-pick follow_other forever without
+    // ever registering that the other creature had not come. Three entries is
+    // enough to see a repeat, and bounded so a long run costs nothing.
+    this.history = [];
   }
 
   /** Something was said to this creature. Forces a re-plan immediately. */
@@ -86,9 +93,15 @@ export class Planner {
       stoneDist: w.nearestStone(c) ? `${w.stoneDist(c).toFixed(0)}m` : "none in reach",
       otherDist: `${w.otherDist(c).toFixed(0)}m`,
       otherDoing: w.otherDoing(c),
-      foodNear: w.foodNear(c), waterNear: w.waterNear(c),
+      // Distances and bearings, not booleans. "food: yes" tells a planner
+      // nothing it can act on; "food 4m to the left" is a decision.
+      food: w.describeTarget(c, w.nearestFruit(c)),
+      water: w.describeTarget(c, w.nearestWater(c)),
+      shelterAt: w.describeTarget(c, w.shelter()),
+      humanAt: w.describeTarget(c, w.human()),
       said: said || "",
       lastGoal: this.plan?.goal ?? "",
+      recent: this.history.slice(-3),
     });
     this.thinking = false;
 
@@ -118,6 +131,14 @@ export class Planner {
       invented: GOALS.includes(p.goal) ? null : p.goal,
     };
     this.planAt = performance.now();
+    // Record what it chose and the state it chose it in, so next time it can
+    // see whether that worked.
+    this.history.push({
+      goal: this.plan.goal,
+      when: `hunger ${c.hunger.toFixed(1)} thirst ${c.thirst.toFixed(1)} `
+          + `warmth ${c.warmth.toFixed(1)}`,
+    });
+    if (this.history.length > 6) this.history.shift();
     // The line that answers "is it actually reasoning, or just reacting?" —
     // the goal, what changed to trigger it, and why it chose that.
     logEvent("plan", `${c.name} → ${this.plan.goal.toUpperCase()}: "${this.plan.say}"`,
