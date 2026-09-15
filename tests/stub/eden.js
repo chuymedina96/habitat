@@ -936,41 +936,70 @@ let narration = "", narrationFrom = "", narrateAt = 0, narrateBusy = false;
 // the scene's real material colours. Nothing here consults the world model —
 // it reads the same buffer the network reads, so what it reports is genuinely
 // what the creature can see.
-const SIG = {
-  // name        r-g range        b-y range      what it is in the garden
-  fruit:   { rg: [ 0.30,  9], by: [-9,     0.05] },  // 0xd6483c red fruit
-  gold:    { rg: [ 0.08, 0.30], by: [-9,   -0.38] },  // 0xf0c040 Tree fruit
-  water:   { rg: [-9,   -0.12], by: [ 0.14,   9] },  // 0x2f7fa8 pools
-  foliage: { rg: [-9,   -0.06], by: [-9,    0.06] },  // grass + leaves
-  earth:   { rg: [ 0.02, 0.30], by: [-0.32, 0.02] },  // trunks, rock, banks
-};
+// Classification is RELATIVE to the frame, not against fixed thresholds.
+//
+// First attempt used absolute cutoffs derived from the material colours, and it
+// was wrong for the same reason a camera needs white balance: the buffer holds
+// LIT and FOGGED pixels, not swatches. The sun is warm (255,220,168) and fog
+// blends everything toward (216,205,180) with distance, which pushes red up —
+// grass at r-g = -0.18 in the palette arrives around -0.11 up close and +0.04
+// far away. Fixed ranges dropped the far half of every frame into "nothing I
+// can make out", which is how "it's dark" survived a fix that tested clean
+// against raw colours. The test was checking the palette; the creature sees the
+// render.
+//
+// Ranking each pixel against the frame's own median removes the illuminant.
+// Whatever the light is doing, fruit is still the reddest thing in view and
+// water still the bluest.
+
+function median(arr) {
+  if (!arr.length) return 0;
+  const a = Float64Array.from(arr).sort();
+  const m = a.length >> 1;
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) * 0.5;
+}
 
 function classifyView() {
   const plane = BW * BH;
-  const counts = { fruit: 0, gold: 0, water: 0, foliage: 0, earth: 0, sky: 0 };
-  const xsum = { fruit: 0, gold: 0, water: 0 };
-  const ylow = { fruit: 0, gold: 0, water: 0 };   // lower in frame ≈ nearer
-  let seen = 0;
-
+  const rgs = [], bys = [], px = [];
   for (let y = 0; y < BH; y++) {
     for (let x = 0; x < BW; x++) {
       const i = y * BW + x;
       const rg = brainInput[i], by = brainInput[plane + i];
-      if (rg === 0 && by === 0) continue;           // nothing rendered here
-      seen++;
-      // Sky is blue like water but lives in the top third; separating them by
-      // where they are beats inventing a third colour channel.
-      if (by > 0.14 && rg < -0.12 && y < BH * 0.34) { counts.sky++; continue; }
-      let hit = null;
-      for (const [name, r] of Object.entries(SIG)) {
-        if (rg >= r.rg[0] && rg <= r.rg[1] && by >= r.by[0] && by <= r.by[1]) { hit = name; break; }
-      }
-      if (!hit) continue;
-      counts[hit]++;
-      if (hit in xsum) { xsum[hit] += x; ylow[hit] += y; }
+      if (rg === 0 && by === 0) continue;          // nothing rendered here
+      rgs.push(rg); bys.push(by); px.push({ x, y, rg, by });
     }
   }
-  return { counts, xsum, ylow, seen };
+  const counts = { fruit: 0, gold: 0, water: 0, foliage: 0, earth: 0, sky: 0 };
+  const xsum = { fruit: 0, gold: 0, water: 0 };
+  if (!px.length) return { counts, xsum, seen: 0 };
+
+  const mRG = median(rgs), mBY = median(bys);
+  // Spread of the frame, floored so a flat view does not make noise look like
+  // signal. Most of any frame is ground and foliage, so the median IS "ordinary
+  // green" and these offsets are departures from it.
+  const sRG = Math.max(0.07, median(rgs.map((v) => Math.abs(v - mRG))) * 2.2);
+  const sBY = Math.max(0.07, median(bys.map((v) => Math.abs(v - mBY))) * 2.2);
+
+  for (const p of px) {
+    const dR = (p.rg - mRG) / sRG;                 // + = redder than typical
+    const dB = (p.by - mBY) / sBY;                 // + = bluer than typical
+    let hit;
+    // Gold is tested BEFORE red, and by RATIO rather than by threshold.
+    // Both the red fruit and the Tree's golden fruit sit on the yellow side, so
+    // "is it yellow" cannot separate them. What differs is the balance: the
+    // golden fruit (240,192,64) is far more yellow than it is red, while the red
+    // fruit (214,72,60) is overwhelmingly red and only mildly yellow.
+    if (dB > 1.0 && p.y < BH * 0.36) hit = "sky";      // blue AND high in frame
+    else if (dB > 1.0) hit = "water";                  // blue lower down
+    else if (dB < -1.0 && -dB > dR * 0.8) hit = "gold"; // yellow outweighs red
+    else if (dR > 1.6) hit = "fruit";                  // the reddest thing there is
+    else if (dR > 0.7) hit = "earth";                  // trunks, rock, banks
+    else hit = "foliage";                              // everything ordinary
+    counts[hit]++;
+    if (hit in xsum) xsum[hit] += p.x;
+  }
+  return { counts, xsum, seen: px.length };
 }
 
 function bearingOf(n, sumX) {

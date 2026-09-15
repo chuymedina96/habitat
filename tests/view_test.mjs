@@ -42,7 +42,7 @@ const by = ([r, g, b]) => b / 255 - (r / 255 + g / 255) * 0.5;
 /** Pull the pure functions out of eden.js without running the game. */
 function loadViewCode() {
   const src = readFileSync(SRC, "utf8");
-  const from = src.indexOf("const SIG = {");
+  const from = src.indexOf("function median(arr) {");
   const to = src.indexOf("async function narrate(");
   if (from < 0 || to < 0) throw new Error("view block not found — did the shape change?");
   const code = src.slice(from, to);
@@ -53,6 +53,25 @@ function loadViewCode() {
 }
 
 const ctx = loadViewCode();
+
+// The buffer holds LIT and FOGGED pixels, never raw swatches. The first version
+// of this file tested the palette and passed while the creature still reported
+// darkness, because fixed thresholds cannot survive an illuminant. Every scene
+// below is therefore rendered through the same lighting the garden uses.
+const SUN = [255, 220, 168];          // 0xffdca8 directional
+const FOG = [216, 205, 180];          // 0xd8cdb4
+const AMBIENT = 0.34;                 // hemisphere fill
+
+/** Approximate what the renderer writes: light the colour, then fog by depth. */
+function lit(c, depth = 0) {
+  const out = [0, 1, 2].map((i) => {
+    const light = (SUN[i] / 255) * (1 - AMBIENT) + AMBIENT;
+    const v = (c[i] / 255) * light;
+    const f = Math.min(1, Math.max(0, depth));          // 0 = near, 1 = far
+    return 255 * (v * (1 - f) + (FOG[i] / 255) * f);
+  });
+  return out;
+}
 
 /** Paint the whole frame one colour, then optionally stamp a patch. */
 function frame(bg, patch) {
@@ -160,6 +179,33 @@ check("sky overhead is recognised as sky, not water",
 check("a genuinely empty frame still says so",
   (() => { ctx.brainInput.fill(0); return ctx.__viewSummary(); })(),
   (s) => s.includes("eyes closed") || s.includes("nothing"), "reports nothing seen");
+
+/* ── under real lighting, which is what actually broke ─────────────── */
+check("LIT grass is still grass, not darkness",
+  frame(lit(COLOR.grass)), hasnt("dark"), "no darkness");
+
+check("LIT grass is named",
+  frame(lit(COLOR.grass)), has("grass"), "mentions grass");
+
+check("FOGGED distant grass is still grass, not darkness",
+  frame(lit(COLOR.grass, 0.75)), hasnt("dark"), "no darkness at distance");
+
+check("LIT red fruit on LIT grass is still named",
+  frame(lit(COLOR.grass), { color: lit(COLOR.redFruit), x0: 10, y0: 8, w: 5, h: 5 }),
+  has("red fruit"), "mentions red fruit");
+
+check("fruit stays visible against HAZY grass",
+  frame(lit(COLOR.grass, 0.6), { color: lit(COLOR.redFruit, 0.2), x0: 10, y0: 8, w: 5, h: 5 }),
+  has("red fruit"), "mentions red fruit through haze");
+
+check("LIT water is still water",
+  frame(lit(COLOR.grass), { color: lit(COLOR.water), x0: 4, y0: 11, w: 9, h: 6 }),
+  has("water"), "mentions water");
+
+check("a dim evening frame is not called dark either",
+  frame(lit(COLOR.grass).map((v) => v * 0.55),
+        { color: lit(COLOR.redFruit).map((v) => v * 0.55), x0: 10, y0: 8, w: 5, h: 5 }),
+  (s) => !s.includes("dark") && s.includes("red fruit"), "fruit visible when dim");
 
 console.log(`\n\n  ${pass} passed, ${fail} failed`);
 for (const [n, want, got] of failures) console.log(`  FAIL  ${n}\n        wanted ${want}\n        got    "${got}"`);
