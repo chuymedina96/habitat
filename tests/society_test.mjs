@@ -48,6 +48,7 @@ function load() {
     camera: { position: { x: 0, y: 2, z: 0 } },
     THREE: { Vector3: class { constructor(x, y, z) { this.x = x; this.y = y; this.z = z; } } },
     flash: () => {},
+    logEvent: () => {},   // the log is not what these tests are about
     HEAR_THRESHOLD: 0.10,
     __tick: (ms) => { clock += ms; },
   };

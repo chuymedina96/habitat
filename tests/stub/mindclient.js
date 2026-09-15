@@ -29,7 +29,11 @@ const CACHE_MAX = 400;
 // first had been read, and they re-described an unchanged scene every few
 // seconds. An exchange between two creatures is not a stream — it should land,
 // be read, and leave a silence.
-const THROTTLE = { interpret: 0, converse: 0, dialogue: 14000, narrate: 8000 };
+// plan is gated twice: by this floor, and by a situation signature in
+// planner.js that refuses to re-decide an unchanged world. The floor alone
+// would burn money re-deciding the same thing every 9 seconds forever.
+const THROTTLE = { interpret: 0, converse: 0, dialogue: 14000, narrate: 8000,
+                   plan: 9000 };
 
 // Which kinds are worth caching. Interpretation is a pure function of the
 // phrase — people repeat themselves constantly and paying twice is silly.
@@ -41,6 +45,7 @@ const PATH = {
   converse: "/converse",
   dialogue: "/dialogue",
   narrate: "/",
+  plan: "/plan",
 };
 
 const cache = new Map();          // key -> resolved value

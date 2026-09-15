@@ -17,6 +17,7 @@
 // two disagree.
 
 import { ask, mindStatusLine } from "./mindclient.js";
+import { logEvent } from "./eventlog.js";
 
 export const GOALS = [
   "eat", "drink", "push_stone", "go_shelter",
@@ -98,6 +99,9 @@ export class Planner {
       this.status = d.quota ? "planner quota spent"
                   : d.busy ? "planner busy"
                   : d.error || "planner returned nothing";
+      // Only worth a line when it is a real failure — being throttled is the
+      // system working, and logging it would drown everything else.
+      if (d.quota || d.error) logEvent("error", `planner: ${this.status}`);
       return;
     }
     this.lastSig = sig;
@@ -114,6 +118,14 @@ export class Planner {
       invented: GOALS.includes(p.goal) ? null : p.goal,
     };
     this.planAt = performance.now();
+    // The line that answers "is it actually reasoning, or just reacting?" —
+    // the goal, what changed to trigger it, and why it chose that.
+    logEvent("plan", `${c.name} → ${this.plan.goal.toUpperCase()}: "${this.plan.say}"`,
+             this.plan.why);
+    if (this.plan.invented) {
+      logEvent("error", `planner invented a goal: "${this.plan.invented}"`,
+               "fell back to explore");
+    }
     return this.plan;
   }
 

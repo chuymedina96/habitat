@@ -53,6 +53,7 @@ function load() {
     scene: { add() {} },
     groundY: () => 0,
     flash: () => {},
+    logEvent: () => {},   // the log is not what these tests are about
   };
   vm.createContext(ctx);
   vm.runInContext(src.slice(from, to)

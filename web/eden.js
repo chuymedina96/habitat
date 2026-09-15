@@ -5,6 +5,7 @@ import { ProbeSet } from "./probes.js";
 import { CONCEPTS, Lexicon } from "./lexicon.js";
 import { ask, mindStatusLine } from "./mindclient.js";
 import { Planner } from "./planner.js";
+import { logEvent, renderLog, logAsText, clearLog } from "./eventlog.js";
 import { NetViz } from "./netviz.js";
 
 const W = () => window.innerWidth;
@@ -622,6 +623,7 @@ class Creature {
           f.visible = false;
           this.hunger = Math.max(0, this.hunger - 0.42);
           this.eaten++;
+          logEvent("world", `${this.name} ate`, `hunger ${this.hunger.toFixed(2)}`);
           creditSignaller(this, "food");    // did the other one point this out?
           // Regrow elsewhere; a garden that strips bare stops teaching.
           setTimeout(() => {
@@ -664,6 +666,7 @@ class Creature {
       // Count one drink per visit, not sixty a second.
       if (!this._drinking) {
         this.drunk++; this._drinking = true;
+        logEvent("world", `${this.name} drank`, `thirst ${this.thirst.toFixed(2)}`);
         creditSignaller(this, "water");
       }
     } else {
@@ -1325,6 +1328,8 @@ function creditSignaller(eater, kind) {
   if (kind === "food" && !sig.sawFood) return;
   if (kind === "water" && !sig.sawWater) return;
   other.helped++;
+  logEvent("signal", `${other.name} told ${eater.name} about ${kind}`,
+           `${other.name} helped x${other.helped}`);
   other.lastSignal = null;                    // one meal, one credit
   helpLog.push({ who: other.name, to: eater.name, kind, at: performance.now() });
   if (helpLog.length > 40) helpLog.shift();   // bounded; this is a HUD readout
@@ -1432,6 +1437,8 @@ function judgeObedience(force = false) {
   // apply by hand — the only difference is that the world is pressing the key.
   c.brain.reinforce(complied ? +1 : -1);
   if (complied) c.obeyed++;
+  logEvent("obey", `${c.name} ${complied ? "OBEYED" : "ignored"} "${word}"`,
+           `${elapsed > 1000 ? (elapsed / 1000).toFixed(1) + "s" : ""}`);
   obeyLog.push({ word, ok: complied, at: performance.now() });
   if (obeyLog.length > 30) obeyLog.shift();
   flash(complied ? `obeyed "${word}"` : `ignored "${word}"`);
@@ -1637,6 +1644,8 @@ function updateStones(dt) {
       const n = stonesPlaced();
       roofPanels.slice(0, n).forEach((p) => { p.visible = true; });
       for (const c of crew) if (c.alive) c.stonesHome++;
+      logEvent("world", `stone ${n}/${STONE_COUNT} placed — together`,
+               n === STONE_COUNT ? "shelter complete" : "");
       pushLog.push({ n, at: performance.now() });
       if (pushLog.length > 12) pushLog.shift();
       flash(n === STONE_COUNT ? "shelter complete" : `stone ${n}/${STONE_COUNT} placed`);
@@ -1855,6 +1864,8 @@ function nextGeneration() {
   }
   generation++;
   genClock = 0;
+  logEvent("world", `generation ${generation}`,
+           `best ${Math.round(bestFitness)} · champ ${Math.round(champ.fitness)}`);
   const source = bestBrain || champ.brain;
   crew.forEach((c, i) => {
     c.brain = i === 0 ? source.clone() : source.clone().mutate();
@@ -1899,6 +1910,8 @@ const ears = new Ears((word, said) => {
   // the seven-signal reduction. "go stand by the water and wait for me" is
   // trivial for it and meaningless to the reflex network — that gap is the
   // entire reason this layer exists.
+  logEvent("voice", `you said "${said}"`,
+           word ? `reflex net hears "${word}"` : "no signal the reflex net knows");
   if (plannerOn) planner.heard(said);
   converse(said, crew[focus], word);
 }, (status) => { micStatus = status; micStatusAt = performance.now(); });
@@ -1938,6 +1951,15 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyP") { plannedIdx = (plannedIdx + 1) % crew.length;
     planner.plan = null; planner.lastSig = "";
     flash(`planner drives ${crew[plannedIdx].name}`); }
+  if (e.code === "KeyK") {
+    // Copy the whole run to the clipboard. The panel is for watching; reading a
+    // long session properly means getting it out of the browser.
+    navigator.clipboard?.writeText(logAsText())
+      .then(() => flash("log copied"))
+      .catch(() => flash("clipboard blocked — see console"));
+    console.log(logAsText());
+  }
+  if (e.code === "KeyJ") { clearLog(); flash("log cleared"); }
   if (e.code === "KeyO") { plannerOn = !plannerOn; planner.lastSig = "";
     flash(plannerOn ? "planner ON" : "planner OFF — reflex only"); }
   if (e.code === "KeyB") { muted = !muted;
@@ -2072,6 +2094,9 @@ function updateHud(c, fwd, turn, eat) {
   // The two economies, shown as numbers. Without these you cannot tell whether
   // signalling or obedience is actually being learned, which is the only
   // question that matters here.
+  // Cheap: renderLog only touches the DOM when something was actually added.
+  renderLog(document.getElementById("eventlog"));
+
   const pl = document.getElementById("planner");
   if (pl) {
     const who = plannedCreature();
