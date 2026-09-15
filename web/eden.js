@@ -921,21 +921,87 @@ let narration = "", narrationFrom = "", narrateAt = 0, narrateBusy = false;
 // What the eye is mostly seeing, in words the model can ground a sentence in.
 // Derived from the actual vision buffer, not from world state — if the creature
 // cannot see it, it cannot be narrated.
-function viewSummary() {
-  let warm = 0, cool = 0, bright = 0, leftW = 0, rightW = 0;
+// What the eyes actually resolve.
+//
+// The old version read brainInput[y*BW+x] — plane 0, the RED-GREEN opponency
+// channel — added 0.5 and treated the result as brightness. Grass is
+// (92,138,72), so r-g = -0.18, which became 0.32 and fell under the "dark"
+// threshold. With grass in view it ALWAYS reported "mostly dark, nothing
+// clear", so the creature sounded like it was standing in a lightless room in
+// the middle of a sunlit garden, and the translator had nothing to name. That
+// is why it could never say it saw fruit it was standing next to.
+//
+// This classifies each pixel by its position in opponent space instead, using
+// the scene's real material colours. Nothing here consults the world model —
+// it reads the same buffer the network reads, so what it reports is genuinely
+// what the creature can see.
+const SIG = {
+  // name        r-g range        b-y range      what it is in the garden
+  fruit:   { rg: [ 0.30,  9], by: [-9,     0.05] },  // 0xd6483c red fruit
+  gold:    { rg: [ 0.08, 0.30], by: [-9,   -0.38] },  // 0xf0c040 Tree fruit
+  water:   { rg: [-9,   -0.12], by: [ 0.14,   9] },  // 0x2f7fa8 pools
+  foliage: { rg: [-9,   -0.06], by: [-9,    0.06] },  // grass + leaves
+  earth:   { rg: [ 0.02, 0.30], by: [-0.32, 0.02] },  // trunks, rock, banks
+};
+
+function classifyView() {
+  const plane = BW * BH;
+  const counts = { fruit: 0, gold: 0, water: 0, foliage: 0, earth: 0, sky: 0 };
+  const xsum = { fruit: 0, gold: 0, water: 0 };
+  const ylow = { fruit: 0, gold: 0, water: 0 };   // lower in frame ≈ nearer
+  let seen = 0;
+
   for (let y = 0; y < BH; y++) {
     for (let x = 0; x < BW; x++) {
-      const v = brainInput[y * BW + x] + 0.5;
-      if (v > 0.55) { bright++; (x < BW / 2 ? leftW++ : rightW++); }
-      if (v > 0.62) warm++; else if (v < 0.36) cool++;
+      const i = y * BW + x;
+      const rg = brainInput[i], by = brainInput[plane + i];
+      if (rg === 0 && by === 0) continue;           // nothing rendered here
+      seen++;
+      // Sky is blue like water but lives in the top third; separating them by
+      // where they are beats inventing a third colour channel.
+      if (by > 0.14 && rg < -0.12 && y < BH * 0.34) { counts.sky++; continue; }
+      let hit = null;
+      for (const [name, r] of Object.entries(SIG)) {
+        if (rg >= r.rg[0] && rg <= r.rg[1] && by >= r.by[0] && by <= r.by[1]) { hit = name; break; }
+      }
+      if (!hit) continue;
+      counts[hit]++;
+      if (hit in xsum) { xsum[hit] += x; ylow[hit] += y; }
     }
   }
-  if (bright < 12) return "mostly dark, nothing clear";
-  const side = leftW > rightW * 1.4 ? "to the left"
-             : rightW > leftW * 1.4 ? "to the right" : "straight ahead";
-  const tone = warm > cool * 1.3 ? "something bright"
-             : cool > warm * 1.3 ? "something dark and cool" : "mixed shapes";
-  return `${tone}, ${side}`;
+  return { counts, xsum, ylow, seen };
+}
+
+function bearingOf(n, sumX) {
+  const cx = sumX / n / (BW - 1);                  // 0 = far left, 1 = far right
+  return cx < 0.36 ? "to the left" : cx > 0.64 ? "to the right" : "straight ahead";
+}
+
+// Pixel area is the only depth cue a flat buffer carries, and it is a real one:
+// the same fruit covers more of the frame the closer it gets.
+function nearnessOf(n) {
+  return n > 26 ? "close" : n > 9 ? "nearby" : "far off";
+}
+
+function viewSummary() {
+  const { counts, xsum, seen } = classifyView();
+  if (!seen) return "eyes closed";
+
+  const parts = [];
+  if (counts.fruit >= 3)
+    parts.push(`red fruit ${nearnessOf(counts.fruit)} ${bearingOf(counts.fruit, xsum.fruit)}`);
+  if (counts.gold >= 3)
+    parts.push(`the golden fruit of the Tree ${nearnessOf(counts.gold)} ${bearingOf(counts.gold, xsum.gold)}`);
+  if (counts.water >= 5)
+    parts.push(`water ${nearnessOf(counts.water)} ${bearingOf(counts.water, xsum.water)}`);
+  if (counts.foliage > seen * 0.25) parts.push("grass and leaves all around");
+  else if (counts.foliage > seen * 0.08) parts.push("some grass");
+  if (counts.earth > seen * 0.12) parts.push("bare earth and trunks");
+  if (counts.sky > seen * 0.18) parts.push("open sky above");
+
+  // Only claim darkness when the frame really is empty of everything.
+  if (!parts.length) return "dim shapes, nothing it can make out";
+  return parts.join(", ");
 }
 
 async function narrate(c, heardWord) {
