@@ -51,7 +51,11 @@ URL = BASE if BASE.endswith("/chat/completions") else f"{BASE}/chat/completions"
 # spends in about a minute. The flash-lite tier on the same key has a far larger
 # free allowance and answered 10 of 10 where 3.6-flash managed 3 of 8. The
 # writing is terser, which suits a creature with no language anyway.
-DEFAULT_MODEL = "gpt-5" if "openai.com" in BASE else "gemini-3.1-flash-lite"
+# gpt-5 was the assumed OpenAI default and is not available on every account —
+# it would have failed as a 404 with no clue why. gpt-4.1-mini is present on a
+# standard account, costs little, and one-sentence animal narration does not
+# need a frontier model.
+DEFAULT_MODEL = "gpt-4.1-mini" if "openai.com" in BASE else "gemini-3.1-flash-lite"
 MODEL = os.environ.get("MIND_MODEL", DEFAULT_MODEL)
 
 # The instruction that keeps this honest. The model is TRANSLATING a readout,
@@ -227,8 +231,11 @@ class Handler(BaseHTTPRequestHandler):
                         body = e.read().decode()[:2000]
                     except Exception:
                         body = ""
-                    if "RESOURCE_EXHAUSTED" in body or "free_tier" in body \
-                       or "exceeded your current quota" in body:
+                    if ("RESOURCE_EXHAUSTED" in body or "free_tier" in body
+                            or "exceeded your current quota" in body
+                            or "insufficient_quota" in body
+                            or "credit_balance_exhausted" in body
+                            or "no credits remaining" in body):
                         raise QuotaExhausted(body[:400])
                 if e.code in RETRY_CODES and attempt < tries - 1:
                     # Jittered backoff: two creatures retrying in lockstep is

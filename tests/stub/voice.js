@@ -85,6 +85,13 @@ export class Ears {
     if (!hit) {
       hit = await this.interpret(said);
       if (!hit) {
+        if (this.quotaOut) {
+          this.onStatus?.("the AI's quota is used up — it can hear you but "
+            + "nothing can tell it what you meant");
+        } else if (this.interpFailed) {
+          this.onStatus?.("the interpreter is unreachable — only the seven "
+            + "English keywords will register");
+        }
         // Not a known signal — but the creature still HEARD something, and
         // saying nothing back is what made this feel like a command line
         // rejecting input. It answers, confused.
@@ -105,8 +112,16 @@ export class Ears {
         body: JSON.stringify({ said }),
       });
       const d = await r.json();
+      // A spent quota is NOT "I did not understand you", and conflating them is
+      // why this looked like the creature could not recognise language. Every
+      // phrase came back as `none` and it answered "a sound, meaning unknown"
+      // forever, with nothing on screen saying the interpreter was switched off.
+      this.quotaOut = !!d.quota;
+      this.interpFailed = !!(d.quota || d.busy || d.error);
       return d.word && d.word !== "none" && WORDS.includes(d.word) ? d.word : null;
     } catch {
+      this.interpFailed = true;
+      this.quotaOut = false;
       return null;   // mind server down — fall back to keywords only
     }
   }
