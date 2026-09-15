@@ -643,6 +643,8 @@ class Creature {
         if (!this.tree) {
           this.brokeAt = this.hunger;
           brokeLog.push({ gen: generation, name: this.name, hunger: this.hunger });
+          logEvent("world", `${this.name} ATE FROM THE TREE`,
+                   `broke at hunger ${this.hunger.toFixed(2)}`);
           if (brokeLog.length > 60) brokeLog.shift();
         }
         this.hunger = 0;
@@ -1955,6 +1957,7 @@ const world = {
   branchesNeeded: () => BRANCHES_NEEDED,
   shelterDone: () => shelterDone(),
   shelter: () => SHELTER,
+  tree: () => TREE.position,
   human: () => new THREE.Vector3(camera.position.x, 0, camera.position.z),
   nearestFruit: (c) => {
     let best = null, bd = Infinity;
@@ -2517,6 +2520,20 @@ function tick() {
       // One-shot world actions. Attempted rather than asserted: pick_up fails
       // if nothing is in reach, which is information the planner sees next tick
       // through `carrying` rather than something to pretend succeeded.
+      // Deliver what it just said to the OTHER creature — if it is close
+      // enough to hear. Speech carries about as far as the concept units do,
+      // because a voice you can hear from anywhere is a radio, not a voice.
+      const spoken = planner.plan?.say;
+      if (spoken && spoken !== c.lastSpokenLine) {
+        c.lastSpokenLine = spoken;
+        const other = crew.find((o) => o !== c && o.alive);
+        if (other && other.group.position.distanceTo(c.group.position) < 22) {
+          plannerFor(other)?.heardFrom(c.name, spoken);
+          logEvent("signal", `${c.name} → ${other.name}: "${spoken}"`, "heard");
+        } else if (other) {
+          logEvent("signal", `${c.name} said "${spoken}"`, "too far to be heard");
+        }
+      }
       if (act.act === "pick") tryPickUp(c);
       else if (act.act === "drop") tryDrop(c);
       for (let k = 0; k < steps; k++) c.update(dt, act.forward, act.turn, 0.9);

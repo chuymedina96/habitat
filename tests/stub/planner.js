@@ -20,7 +20,7 @@ import { ask, mindStatusLine } from "./mindclient.js";
 import { logEvent } from "./eventlog.js";
 
 export const GOALS = [
-  "eat", "drink",
+  "eat", "drink", "eat_the_tree",
   // Manipulation. A branch is light enough to carry alone; a stone is not.
   // Having both means the planner has to weigh "I can do this myself" against
   // "this needs the other one", which a single-verb world never asked of it.
@@ -50,12 +50,27 @@ export class Planner {
     // ever registering that the other creature had not come. Three entries is
     // enough to see a repeat, and bounded so a long run costs nothing.
     this.history = [];
+    // What the OTHER creature actually said, verbatim.
+    //
+    // Until now they never exchanged a word. Each emitted 8 concept units into
+    // the other's senses and an LLM TRANSLATED that into dialogue for the
+    // reader — subtitles over a signal exchange. Neither mind ever received the
+    // other's sentence, so nothing could be asked, refused or agreed.
+    this.inbox = [];
   }
 
-  /** Something was said to this creature. Forces a re-plan immediately. */
+  /** Something was said to this creature by the HUMAN. Forces a re-plan. */
   heard(said) {
     this.heardSince = said;
     this.lastSig = "";          // whatever it was doing, reconsider now
+  }
+
+  /** The other creature said something. Same effect: worth reconsidering. */
+  heardFrom(name, said) {
+    if (!said) return;
+    this.inbox.push({ name, said });
+    if (this.inbox.length > 4) this.inbox.shift();
+    this.lastSig = "";
   }
 
   // ── when to think ──────────────────────────────────────────────────
@@ -104,6 +119,8 @@ export class Planner {
       food: w.describeTarget(c, w.nearestFruit(c)),
       water: w.describeTarget(c, w.nearestWater(c)),
       shelterAt: w.describeTarget(c, w.shelter()),
+      treeAt: w.describeTarget(c, w.tree()),
+      brokeAlready: !!c.tree,
       carrying: w.carrying(c),
       branch: w.describeTarget(c, w.nearestBranch(c)?.pos ?? null),
       pileCount: w.pileCount(), branchCount: w.branchCount(),
@@ -114,6 +131,7 @@ export class Planner {
       said: said || "",
       lastGoal: this.plan?.goal ?? "",
       recent: this.history.slice(-3),
+      fromOther: this.inbox.map((m) => `${m.name}: ${m.said}`),
     }, undefined, c.name);          // its own throttle lane
     this.thinking = false;
 
@@ -131,6 +149,7 @@ export class Planner {
     }
     this.lastSig = sig;
     this.heardSince = null;
+    this.inbox = [];                // answered; do not keep re-reading it
     this.status = "";
     const p = d.plan;
     this.plan = {
@@ -191,6 +210,7 @@ export class Planner {
         break;
       case "drop_it":        act = "drop"; break;
       case "eat":            target = w.nearestFruit(c); break;
+      case "eat_the_tree":   target = w.tree(); break;      // the forbidden one
       case "drink":          target = w.nearestWater(c); break;
       case "go_shelter":     target = w.shelter(); break;
       case "approach_human": target = w.human(); break;
