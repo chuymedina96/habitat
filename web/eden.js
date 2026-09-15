@@ -1019,9 +1019,31 @@ function nearnessOf(n) {
   return n > 26 ? "close" : n > 9 ? "nearby" : "far off";
 }
 
+// Is the frame itself stormy?
+//
+// Deliberately read from the buffer rather than from `wet`. Consulting the
+// weather variable would prove nothing — the question is whether the change is
+// actually present in the pixels the network eats. A storm pulls the whole
+// frame toward the cool grey fog, so the mean blue-yellow rises and the mean
+// red-green flattens. Both are properties of the image, not of the simulation.
+function frameIsWet() {
+  const plane = BW * BH;
+  let by = 0, absRG = 0, n = 0;
+  for (let i = 0; i < plane; i++) {
+    const r = brainInput[i], b = brainInput[plane + i];
+    if (r === 0 && b === 0) continue;
+    by += b; absRG += Math.abs(r); n++;
+  }
+  if (!n) return false;
+  // Sunlit grass sits well below these; the storm lifts blue and washes out the
+  // red-green contrast as fog takes over the distance.
+  return (by / n) > -0.02 && (absRG / n) < 0.16;
+}
+
 function viewSummary() {
   const { counts, xsum, seen } = classifyView();
   if (!seen) return "eyes closed";
+  const wetFrame = frameIsWet();
 
   const parts = [];
   if (counts.fruit >= 3)
@@ -1036,7 +1058,8 @@ function viewSummary() {
   if (counts.sky > seen * 0.18) parts.push("open sky above");
 
   // Only claim darkness when the frame really is empty of everything.
-  if (!parts.length) return "dim shapes, nothing it can make out";
+  if (!parts.length && !wetFrame) return "dim shapes, nothing it can make out";
+  if (wetFrame) parts.push("everything grey and wet, rain falling");
   return parts.join(", ");
 }
 
@@ -1277,8 +1300,12 @@ function commandIssued(word, c) {
   pending = {
     word, who: c, at: performance.now(),
     startDist: Math.hypot(g.x - here.x, g.z - here.z),
+    lastDist: Math.hypot(g.x - here.x, g.z - here.z),
     startEaten: c.eaten,
   };
+  // The trace starts here. Whatever the creature was doing before you spoke
+  // had nothing to do with your command and must not be paid for it.
+  c.brain.clearTrace();
   c.commands++;
 }
 
@@ -1289,6 +1316,28 @@ function judgeObedience(force = false) {
   const here = groundPointOfViewer();
   const g = c.group.position;
   const dist = Math.hypot(g.x - here.x, g.z - here.z);
+
+  // Shaped reward, applied WHILE it decides.
+  //
+  // A single verdict five seconds late is a very thin teaching signal: it says
+  // "that was wrong" without saying which part. Nudging continuously on
+  // progress turns one bit into a gradient — moving closer is rewarded the
+  // moment it happens, drifting away is discouraged the moment it happens.
+  // This is why "stop moving left" half-worked: the creature got one late
+  // verdict on several seconds of mixed behaviour.
+  //
+  // Much smaller than the final verdict, because these fire many times.
+  const SHAPE_LR = 0.0006;
+  if (word === "come" || word === "follow") {
+    const closed = pending.lastDist - dist;
+    if (Math.abs(closed) > 0.05) {
+      c.brain.reinforce(closed > 0 ? +1 : -1, SHAPE_LR);
+    }
+    pending.lastDist = dist;
+  } else if (word === "stop") {
+    // Reward stillness continuously; punish speed continuously.
+    c.brain.reinforce(c.speed < 0.5 ? +1 : -1, SHAPE_LR);
+  }
 
   let complied = null;                         // null = still deciding
   if (word === "come") {
@@ -1318,6 +1367,84 @@ function judgeObedience(force = false) {
 function obedienceRate() {
   if (obeyLog.length < 3) return null;
   return obeyLog.filter((o) => o.ok).length / obeyLog.length;
+}
+
+// ── weather ──────────────────────────────────────────────────────────────
+// Rain exists to answer a question: do they actually SEE what changes around
+// them, or are they only ever reporting what we already told them?
+//
+// So it is built to be genuinely visible to the vision buffer, not just to us.
+// Streaks alone would vanish in a 24x18 downsample — a hair-thin bright line
+// covers a fraction of one pixel. What survives downsampling is the whole
+// frame going darker and bluer, so the storm dims the sun, cools the ambient
+// and pulls the fog in. That is a real change in the pixels the network eats,
+// and the relative classifier picks it up without being told a storm exists.
+const RAIN_COUNT = 1400;
+const RAIN_AREA = 70, RAIN_TOP = 26;
+const rainGeo = new THREE.BufferGeometry();
+{
+  const pos = new Float32Array(RAIN_COUNT * 3);
+  for (let i = 0; i < RAIN_COUNT; i++) {
+    pos[i * 3]     = (Math.random() - 0.5) * RAIN_AREA;
+    pos[i * 3 + 1] = Math.random() * RAIN_TOP;
+    pos[i * 3 + 2] = (Math.random() - 0.5) * RAIN_AREA;
+  }
+  rainGeo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+}
+const rain = new THREE.Points(rainGeo, new THREE.PointsMaterial({
+  color: 0xbcd4e4, size: 0.16, transparent: true, opacity: 0.0,
+  depthWrite: false,
+}));
+rain.visible = false;
+scene.add(rain);
+
+// Clear -> storm -> clear, on a loop. 30s of sun first, as asked, so there is a
+// before to compare against.
+const WEATHER = { clearFor: 30, rainFor: 25, fadeFor: 4 };
+let weatherT = 0, wet = 0;          // wet: 0 = dry, 1 = full storm
+
+const SUN_CLEAR = 2.4, SUN_STORM = 0.75;
+const FOG_NEAR_CLEAR = 55, FOG_NEAR_STORM = 22;
+const FOG_FAR_CLEAR = 165, FOG_FAR_STORM = 90;
+const FOG_CLEAR = new THREE.Color(0xd8cdb4);
+const FOG_STORM = new THREE.Color(0x8e9aa4);
+
+function updateWeather(dt) {
+  weatherT += dt;
+  const cycle = WEATHER.clearFor + WEATHER.rainFor + 2 * WEATHER.fadeFor;
+  const t = weatherT % cycle;
+  // Ramp in and out rather than snapping, so you can watch the readout change
+  // as it arrives instead of it teleporting between two states.
+  let target;
+  if (t < WEATHER.clearFor) target = 0;
+  else if (t < WEATHER.clearFor + WEATHER.fadeFor)
+    target = (t - WEATHER.clearFor) / WEATHER.fadeFor;
+  else if (t < WEATHER.clearFor + WEATHER.fadeFor + WEATHER.rainFor) target = 1;
+  else target = 1 - (t - WEATHER.clearFor - WEATHER.fadeFor - WEATHER.rainFor) / WEATHER.fadeFor;
+  wet += (target - wet) * Math.min(1, dt * 2.5);
+
+  sun.intensity = SUN_CLEAR + (SUN_STORM - SUN_CLEAR) * wet;
+  scene.fog.near = FOG_NEAR_CLEAR + (FOG_NEAR_STORM - FOG_NEAR_CLEAR) * wet;
+  scene.fog.far = FOG_FAR_CLEAR + (FOG_FAR_STORM - FOG_FAR_CLEAR) * wet;
+  scene.fog.color.copy(FOG_CLEAR).lerp(FOG_STORM, wet);
+  scene.background = scene.fog.color;
+
+  rain.visible = wet > 0.02;
+  rain.material.opacity = wet * 0.55;
+  if (!rain.visible) return;
+
+  // Fall, and wrap round to the top. One pass over a typed array, O(RAIN_COUNT),
+  // no allocation per frame.
+  const pos = rainGeo.attributes.position.array;
+  const fall = dt * 26;
+  for (let i = 1; i < pos.length; i += 3) {
+    pos[i] -= fall;
+    if (pos[i] < 0) pos[i] += RAIN_TOP;
+  }
+  rainGeo.attributes.position.needsUpdate = true;
+  // Follow the viewer so the storm is always overhead rather than a fixed box
+  // you can walk out of.
+  rain.position.set(Math.round(camera.position.x), 0, Math.round(camera.position.z));
 }
 
 // ── evolution ────────────────────────────────────────────────────────────
@@ -1626,6 +1753,7 @@ function tick() {
   requestAnimationFrame(tick);
   const dt = Math.min(0.05, clock.getDelta());
   lastDt = dt;
+  updateWeather(dt);
   const me = crew[focus];
   // Vision before thinking: the brain must eat this frame's pixels.
   acc += dt;

@@ -207,6 +207,37 @@ check("a dim evening frame is not called dark either",
         { color: lit(COLOR.redFruit).map((v) => v * 0.55), x0: 10, y0: 8, w: 5, h: 5 }),
   (s) => !s.includes("dark") && s.includes("red fruit"), "fruit visible when dim");
 
+/* ── weather, read from the pixels ─────────────────────────────────── */
+// The storm dims the sun and pulls grey fog in. These build frames the way the
+// renderer would under those conditions and assert the classifier notices it —
+// without ever being told a storm exists.
+const STORM_FOG = [142, 154, 164];          // 0x8e9aa4
+
+function stormy(c, depth) {
+  const light = 0.75 / 2.4;                 // sun drops from 2.4 to 0.75
+  return [0, 1, 2].map((i) => {
+    const v = (c[i] / 255) * (light * 0.66 + 0.34);
+    const f = Math.min(1, Math.max(0, depth));
+    return 255 * (v * (1 - f) + (STORM_FOG[i] / 255) * f);
+  });
+}
+
+check("a sunlit frame is NOT reported as rain",
+  frame(lit(COLOR.grass)), hasnt("rain"), "no rain when clear");
+
+check("a hazy but sunlit frame is still not rain",
+  frame(lit(COLOR.grass, 0.6)), hasnt("rain"), "warm fog alone is not a storm");
+
+check("a storm IS reported as rain",
+  frame(stormy(COLOR.grass, 0.55)), has("rain"), "mentions rain");
+
+check("a storm is not mistaken for darkness",
+  frame(stormy(COLOR.grass, 0.55)), hasnt("nothing it can make out"), "not blank");
+
+check("fruit is still findable in the rain",
+  frame(stormy(COLOR.grass, 0.5), { color: stormy(COLOR.redFruit, 0.15), x0: 10, y0: 8, w: 5, h: 5 }),
+  has("red fruit"), "food still visible through a storm");
+
 console.log(`\n\n  ${pass} passed, ${fail} failed`);
 for (const [n, want, got] of failures) console.log(`  FAIL  ${n}\n        wanted ${want}\n        got    "${got}"`);
 process.exit(fail ? 1 : 0);

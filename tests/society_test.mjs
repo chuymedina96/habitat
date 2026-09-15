@@ -27,8 +27,11 @@ function load() {
   if (from < 0 || to < 0) throw new Error("signal-credit block not found");
 
   const oFrom = src.indexOf("const OBEY_WINDOW_MS");
-  const oTo = src.indexOf("// ── evolution ──");
-  if (oFrom < 0 || oTo < 0) throw new Error("obedience block not found");
+  // End at the weather section, not at evolution: the rain code sits between
+  // them and pulls in three.js, which this test has no business constructing.
+  let oTo = src.indexOf("// ── weather ──");
+  if (oTo < 0) oTo = src.indexOf("// ── evolution ──");
+  if (oFrom < 0 || oTo < 0 || oTo < oFrom) throw new Error("obedience block not found");
 
   let clock = 0;
   const ctx = {
@@ -54,7 +57,14 @@ function creature(name, over = {}) {
     name, helped: 0, obeyed: 0, commands: 0, eaten: 0, speed: 3,
     lastSignal: null,
     group: { position: { x: 0, y: 0, z: 0 } },
-    brain: { nudges: [], reinforce(sign) { this.nudges.push(sign); } },
+    brain: {
+      nudges: [], shaped: [], traceCleared: 0,
+      // Shaping fires many times with a small lr; the final verdict fires once
+      // with the default. Separating them lets the tests assert on the verdict
+      // without drowning in shaping noise.
+      reinforce(sign, lr) { (lr && lr < 0.001 ? this.shaped : this.nudges).push(sign); },
+      clearTrace() { this.traceCleared++; },
+    },
     ...over,
   };
 }
@@ -280,6 +290,32 @@ test("obedience rate reflects the record", () => {
     s.judgeObedience();
   }
   eq(s.obedienceRate(), 0.75, "rate");
+});
+
+test("the eligibility trace is cleared when a command opens", () => {
+  // Whatever it was doing before you spoke had nothing to do with your command
+  // and must not be credited to it.
+  const s = fresh();
+  s.commandIssued("come", s.a);
+  eq(s.a.brain.traceCleared, 1, "trace cleared on a new command");
+});
+
+test("coming closer is rewarded continuously, not just at the end", () => {
+  const s = fresh();
+  s.a.group.position.x = 10;
+  s.commandIssued("come", s.a);
+  s.a.group.position.x = 9;  s.tick(300); s.judgeObedience();   // closing
+  s.a.group.position.x = 8;  s.tick(300); s.judgeObedience();   // closing
+  ok(s.a.brain.shaped.length >= 2, "should have been nudged while approaching");
+  ok(s.a.brain.shaped.every((n) => n === +1), "and every nudge positive");
+});
+
+test("walking away during 'come' is discouraged while it happens", () => {
+  const s = fresh();
+  s.a.group.position.x = 10;
+  s.commandIssued("come", s.a);
+  s.a.group.position.x = 12; s.tick(300); s.judgeObedience();
+  ok(s.a.brain.shaped.includes(-1), "retreating should be nudged negatively");
 });
 
 test("a superseded command is judged, not silently dropped", () => {

@@ -8,6 +8,26 @@ const vec = () => ({
   lerp(){return this}, distanceTo(){return 5}, getWorldPosition(){return this},
   getWorldQuaternion(){return this}, normalize(){return this}, clone(){return this},
 });
+// Callable AND traversable: usable as fn(), fn.x, fn.x().y — whatever the code
+// under test happens to reach for.
+const anyStub = () => new Proxy(function () {}, {
+  apply: () => obj(),
+  construct: () => obj(),
+  get: (t, p) => {
+    // Arithmetic on a stub must not explode. Plenty of render code does
+    // `mat.map.offset.y -= dt`, and a stub that cannot coerce to a number
+    // fails with "Cannot convert object to primitive value" — which looks
+    // exactly like a real bug and is not one.
+    if (p === Symbol.toPrimitive) return () => 0;
+    if (p === "valueOf") return () => 0;
+    if (p === "toString") return () => "";
+    if (typeof p === "symbol") return undefined;
+    if (p === "array") return new Float32Array(16);
+    return anyStub();
+  },
+  set: () => true,
+});
+
 const obj = () => {
   const o = {
     position: vec(), rotation: vec(), scale: vec(), quaternion: vec(),
@@ -15,7 +35,10 @@ const obj = () => {
     geometry: null,   // replaced below
     translate(){return o}, rotateX(){return o}, rotateY(){return o},
     computeVertexNormals(){}, dispose(){},
-    attributes:{ position:{ count:4, getX:()=>0, getZ:()=>0, setY(){} } },
+    // `array` is real so code that walks vertex positions (the rain fall loop)
+    // runs for real against it instead of tripping over undefined.
+    attributes:{ position:{ count:4, array:new Float32Array(48),
+                            getX:()=>0, getZ:()=>0, setY(){}, needsUpdate:false } },
     material: {},
     add(){return o}, traverse(f){f(o)}, lookAt(){}, rotateY(){},
     updateMatrix(){}, setMatrixAt(){}, updateProjectionMatrix(){},
@@ -29,7 +52,13 @@ const obj = () => {
     get(t, p) {
       if (p in t) return t[p];
       if (typeof p === "symbol") return undefined;
-      return obj();          // unknown property -> another permissive stub
+      // Unknown property -> something that works whether it is read, called, or
+      // read THROUGH. Returning a plain object meant geometry.setAttribute()
+      // existed but was not callable, so adding rain broke the smoke test with
+      // "setAttribute is not a function" — a stub gap, not a real bug. A
+      // callable stub covers both shapes and stops this recurring for the next
+      // three.js API nobody anticipated.
+      return anyStub();
     },
     set() { return true; },
   });

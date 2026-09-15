@@ -26,6 +26,23 @@ export class Brain {
     this.aIn = new Float32Array(nIn);
     this.aHid = new Float32Array(nHid);
     this.aOut = new Float32Array(nOut);
+    // Eligibility traces: a decaying memory of what was recently active.
+    //
+    // Reward here arrives SECONDS after the behaviour it is judging — you say
+    // "come", the creature walks for four seconds, and only then does the world
+    // decide. reinforce() used the activations present at that moment, which
+    // are not the ones that produced the walking. It was rewarding whatever the
+    // network happened to be doing when the verdict landed, so the lesson never
+    // attached to the decision and learning did not stick.
+    //
+    // A trace fixes exactly that: every step it decays and accumulates the
+    // current activation, so a weight that was busy two seconds ago still
+    // carries some claim on the outcome. This is the standard answer to delayed
+    // credit assignment, and it is why an animal can learn from a treat that
+    // arrives after the trick.
+    this.eIn = new Float32Array(nIn);
+    this.eHid = new Float32Array(nHid);
+    this.eOut = new Float32Array(nOut);
   }
 
   think(senses) {
@@ -41,7 +58,24 @@ export class Brain {
       for (let j = 0; j < nHid; j++) s += this.aHid[j] * this.w2[j * nOut + k];
       this.aOut[k] = Math.tanh(s);
     }
+    this.trace();
     return this.aOut;
+  }
+
+  // ~2.5s half-life at 30 ticks/second, chosen to span the obedience window:
+  // shorter and the trace is empty by the time the world judges, longer and it
+  // smears credit across behaviour that had nothing to do with the command.
+  trace(decay = 0.985) {
+    const [nIn, nHid, nOut] = this.shape;
+    for (let i = 0; i < nIn; i++) this.eIn[i] = this.eIn[i] * decay + this.aIn[i];
+    for (let j = 0; j < nHid; j++) this.eHid[j] = this.eHid[j] * decay + this.aHid[j];
+    for (let k = 0; k < nOut; k++) this.eOut[k] = this.eOut[k] * decay + this.aOut[k];
+  }
+
+  // Wipe the memory of what led here. Called when a new command opens, so one
+  // verdict cannot be paid out of the behaviour that preceded it.
+  clearTrace() {
+    this.eIn.fill(0); this.eHid.fill(0); this.eOut.fill(0);
   }
 
   // Reinforcement, not backprop.
@@ -54,17 +88,32 @@ export class Brain {
   // lr 0.05 drove an output from -0.28 to -1.000 in thirty nudges — straight
   // to the rail, where tanh has no gradient left and nothing can move it back.
   // 0.004 plus a weight clamp keeps reinforcement a nudge rather than a shove.
-  reinforce(sign, lr = 0.004) {
+  reinforce(sign, lr = 0.004, useTrace = true) {
     const [nIn, nHid, nOut] = this.shape;
+    // Traces are sums over many steps, so they are far larger than a single
+    // activation. Normalising by the largest keeps the step size comparable to
+    // the instantaneous case — without this the same lr becomes a shove and
+    // drives tanh straight to the rail, which is the failure lr 0.004 was
+    // chosen to avoid in the first place.
+    const hSrc = useTrace ? this.eHid : this.aHid;
+    const iSrc = useTrace ? this.eIn : this.aIn;
+    const oSrc = useTrace ? this.eOut : this.aOut;
+    let scale = 1;
+    if (useTrace) {
+      let peak = 0;
+      for (let j = 0; j < nHid; j++) peak = Math.max(peak, Math.abs(hSrc[j]));
+      if (peak < 1e-4) return;               // nothing was active; nothing to teach
+      scale = 1 / peak;
+    }
     for (let j = 0; j < nHid; j++) {
-      const h = this.aHid[j];
+      const h = hSrc[j] * scale;
       if (Math.abs(h) < 0.05) continue;      // idle units learn nothing
       for (let k = 0; k < nOut; k++) {
-        const w = this.w2[j * nOut + k] + sign * lr * h * this.aOut[k];
+        const w = this.w2[j * nOut + k] + sign * lr * h * oSrc[k] * scale;
         this.w2[j * nOut + k] = Math.max(-2, Math.min(2, w));
       }
       for (let i = 0; i < nIn; i++) {
-        const x = this.aIn[i];
+        const x = iSrc[i] * scale;
         if (Math.abs(x) > 0.02) {
           const w = this.w1[i * nHid + j] + sign * lr * 0.35 * x * h;
           this.w1[i * nHid + j] = Math.max(-2, Math.min(2, w));

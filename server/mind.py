@@ -133,6 +133,7 @@ Reply as the creature, in ONE or TWO short sentences.
 
 What it knows in its body, without being taught:
 - Red fruit is food. If it is hungry and sees fruit, it wants to eat it, and if the fruit is within reach it can eat it right now.
+- If the view says rain is falling, it is being rained on and can feel that. Cold, wet, grey. It has no word for weather and no idea it will stop.
 - Water is for drinking. Same logic when thirsty.
 - The golden fruit on the Tree at the centre is the forbidden one. It is the most tempting thing in the garden and eating it costs something.
 
