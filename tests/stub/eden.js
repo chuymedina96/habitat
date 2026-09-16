@@ -1958,6 +1958,26 @@ const world = {
   shelterDone: () => shelterDone(),
   shelter: () => SHELTER,
   tree: () => TREE.position,
+  // Somewhere worth going to find out about. Prefers the nearest thing this
+  // creature has NOT encountered yet — so looking around is directed at the
+  // unknown rather than being a prettier word for wandering.
+  curiosity: (c) => {
+    const seen = c.seen || new Set();
+    if (!seen.has("the Tree at the centre")) return TREE.position;
+    if (!seen.has("an animal moving on its own") && animals.length) {
+      let best = null, bd = Infinity;
+      for (const a of animals) {
+        const d = a.group.position.distanceTo(c.group.position);
+        if (d < bd) { bd = d; best = a.group.position; }
+      }
+      return best;
+    }
+    if (!seen.has("water it could fall into") && pools.length) return pools[0].position;
+    if (!seen.has("the cliff where water falls")) {
+      return new THREE.Vector3(SIZE * 0.4, 0, SIZE * 0.4);
+    }
+    return null;                     // nothing new left — wander
+  },
   human: () => new THREE.Vector3(camera.position.x, 0, camera.position.z),
   nearestFruit: (c) => {
     let best = null, bd = Infinity;
@@ -2033,6 +2053,49 @@ const isPlanned = (c) => plannerOn && !(driving && c === crew[focus]);
 // Kept for the panels, which show one at a time.
 const plannedCreature = () => crew.find(isPlanned) ?? null;
 
+// ── first times ──────────────────────────────────────────────────────────
+// They woke up here knowing nothing, and the prompts were telling them they
+// would freeze if they did not build — which makes every thought instrumental.
+// Everything became about the task because the task was the only thing they
+// were given to care about.
+//
+// Curiosity needs something real to be curious ABOUT, and "be curious" in a
+// prompt just produces invented wonder. So novelty is tracked: the first time a
+// creature is near the Tree, sees an animal, stands under rain, reaches the
+// waterfall. Those are facts, they happen once, and a creature encountering
+// something for the first time has an honest reason to remark on it.
+const FIRSTS = [
+  { key: "the Tree at the centre", test: (c) => c.group.position.distanceTo(TREE.position) < 14 },
+  { key: "an animal moving on its own", test: (c) => animals.some((a) =>
+      a.group.position.distanceTo(c.group.position) < 16) },
+  { key: "rain falling on it", test: () => wet > 0.5 },
+  { key: "water it could fall into", test: (c) => pools.some((p) =>
+      p.position.distanceTo(c.group.position) < 9) },
+  { key: "the cliff where water falls", test: (c) =>
+      Math.abs(c.group.position.x) > SIZE * 0.34 || Math.abs(c.group.position.z) > SIZE * 0.34 },
+  { key: "the other one of its kind", test: (c) => {
+      const o = crew.find((x) => x !== c);
+      return o && o.group.position.distanceTo(c.group.position) < 7; } },
+];
+
+function checkFirsts(c) {
+  if (!c.seen) c.seen = new Set();
+  const fresh = [];
+  for (const f of FIRSTS) {
+    if (c.seen.has(f.key)) continue;
+    let hit = false;
+    try { hit = f.test(c); } catch { hit = false; }
+    if (!hit) continue;
+    c.seen.add(f.key);
+    fresh.push(f.key);
+    logEvent("world", `${c.name} encountered ${f.key} for the first time`);
+  }
+  // Held until the next plan reads them, so a first time is never missed
+  // because it happened between two throttled calls.
+  if (fresh.length) c.pendingFirsts = [...(c.pendingFirsts || []), ...fresh];
+  return c.pendingFirsts || [];
+}
+
 // ── the conversation between them ────────────────────────────────────────
 // They had a channel and nothing to put on it: a creature only spoke when its
 // PLAN changed, which is every nine to thirty seconds. That is announcements,
@@ -2068,6 +2131,7 @@ async function converseBetween() {
     raining: wet > 0.4,
     stonesPlaced: stonesPlaced(), stoneCount: STONE_COUNT,
     pileCount: pile.count, branchesNeeded: BRANCHES_NEEDED,
+    firsts: speaker.pendingFirsts || [],
     conversation: conversation.slice(-6),
   }, undefined, speaker.name);
   talking = false;
@@ -2441,6 +2505,7 @@ function tick() {
   updateWeather(dt);
   updateStones(dt);
   updateCarried();
+  for (const c of crew) if (c.alive) checkFirsts(c);
   const me = crew[focus];
   // Vision before thinking: the brain must eat this frame's pixels.
   acc += dt;

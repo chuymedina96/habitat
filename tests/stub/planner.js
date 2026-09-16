@@ -21,6 +21,8 @@ import { logEvent } from "./eventlog.js";
 
 export const GOALS = [
   "eat", "drink", "eat_the_tree",
+  // Curiosity as a real choice, not a synonym for wandering.
+  "go_look",
   // Manipulation. A branch is light enough to carry alone; a stone is not.
   // Having both means the planner has to weigh "I can do this myself" against
   // "this needs the other one", which a single-verb world never asked of it.
@@ -91,6 +93,7 @@ export class Planner {
       w.nearestStone(c) ? "stone" : "-",
       w.carrying(c) ? "holding" : "empty",
       w.pileCount(),
+      (c.pendingFirsts || []).length ? "NEW" : "-",
       this.heardSince ? "SAID" : "-",
       this.plan?.goal ?? "-",
     ].join("/");
@@ -120,6 +123,8 @@ export class Planner {
       water: w.describeTarget(c, w.nearestWater(c)),
       shelterAt: w.describeTarget(c, w.shelter()),
       treeAt: w.describeTarget(c, w.tree()),
+      firsts: c.pendingFirsts || [],
+      knows: [...(c.seen || [])],
       brokeAlready: !!c.tree,
       carrying: w.carrying(c),
       branch: w.describeTarget(c, w.nearestBranch(c)?.pos ?? null),
@@ -149,6 +154,8 @@ export class Planner {
     }
     this.lastSig = sig;
     this.heardSince = null;
+    c.pendingFirsts = [];           // consumed; they only happen once
+
     this.inbox = [];                // answered; do not keep re-reading it
     this.status = "";
     const p = d.plan;
@@ -211,6 +218,7 @@ export class Planner {
       case "drop_it":        act = "drop"; break;
       case "eat":            target = w.nearestFruit(c); break;
       case "eat_the_tree":   target = w.tree(); break;      // the forbidden one
+      case "go_look":        target = w.curiosity(c); break;
       case "drink":          target = w.nearestWater(c); break;
       case "go_shelter":     target = w.shelter(); break;
       case "approach_human": target = w.human(); break;

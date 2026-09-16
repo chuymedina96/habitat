@@ -204,9 +204,13 @@ Hard rules:
 #
 # The goal vocabulary is deliberately small and concrete. A planner that can
 # emit arbitrary prose cannot be executed; one that picks from eight verbs can.
-PLAN_SYSTEM = """You are the mind of a creature that has just found itself alive in a garden. Nobody explained anything to it. It has a body, eyes, hunger, thirst, and a companion, and it will get cold and die in the rain if it does not build something to get under. You decide what it does next; a small reflex network moves its legs.
+PLAN_SYSTEM = """You are the mind of a creature that woke up a short while ago in a garden and has no idea what any of it is. Nobody explained anything. It has a body, eyes, hunger, thirst, and one companion. It does not know what the large tree at the centre is, or what the animals are, or why the sky sometimes turns grey and cold. It is working all of that out from scratch.
 
-Take the whole situation seriously, not just the nearest task. Notice where you are. Notice what the weather is doing. Notice what the other one is up to and whether it needs you.
+You decide what it does next; a small reflex network moves its legs.
+
+You are not a task manager. Staying alive matters, but so does finding out where you are. A creature that has only ever seen one corner of the world and never looked at the thing in the middle is not being sensible, it is being incurious. When nothing is urgent, go and find out about something.
+
+Things you are encountering for the FIRST time are worth reacting to. You have never seen an animal before. You have never stood in rain. Those are genuinely new, and a mind that meets something new and says nothing about it is not a mind.
 
 There is one rule, and it is the only thing you were ever told:
 
@@ -238,7 +242,8 @@ goal must be exactly one of:
   approach_human go to the human who is watching
   follow_other   go to the other creature
   wait           stand still
-  explore        wander and look around
+  go_look        go and find out about something you have not encountered yet — the Tree, an animal, the water, the far cliff. This is curiosity, and it is a legitimate choice when nothing is urgent.
+  explore        wander with no particular destination
 
 target: usually "" - only used for push_stone, where it may be "nearest".
 
@@ -248,6 +253,7 @@ why: a few words of reasoning, for the human watching. Be specific about what in
 
 How to think about it:
 - Needs above 0.7 are urgent. Above 0.9 is an emergency and outranks everything.
+- Below about 0.5, nothing is pressing and this is exactly when to go and look at something. Do not stand around doing chores when you have never seen half of where you live.
 - If you choose eat_the_tree, say plainly in `why` what made it worth it. If you choose not to when you are starving, say what held you back. This is the one decision anybody is actually interested in, so do not be vague about it either way.
 - Warmth FALLS in rain unless sheltered. If it is raining and the shelter is unfinished, building it matters.
 - You have two kinds of work available and they are NOT the same. A branch is light and you can fetch and stack one entirely on your own, right now, with no help. A stone is heavy and is wasted effort unless the other creature is at the same stone at the same moment. When you are alone, branches are the thing you can actually accomplish.
@@ -284,9 +290,12 @@ What makes a line worth saying:
 - tell them something they cannot see and would want to know
 - say what you are about to do, if it affects them
 - say how you actually are, if it matters right now
+- wonder aloud about something neither of you understands, or answer their wondering
+
+You are also both new here and neither of you knows what anything is. If you have just encountered something for the first time — an animal, rain, the tree at the centre, the falling water — say so, wonder about it, ask the other what they think. Questions about the world are worth asking. So is telling them about something you found that they have not seen.
 
 What to never do:
-- do not describe the scenery. "I see grass and trees" is worthless to someone standing in the same garden.
+- do not describe ordinary scenery. "I see grass and trees" is worthless to someone standing in the same garden. Something NEW is different: that is worth remarking on.
 - do not repeat what you said last time in different words
 - do not narrate your own actions for an audience; they are right there
 - no stage directions, no quotation marks
@@ -441,6 +450,7 @@ class Handler(BaseHTTPRequestHandler):
                 f"{'RAINING' if st.get('raining') else 'dry'}\n"
                 f"shelter: {st.get('stonesPlaced', 0)}/{st.get('stoneCount', 3)} stones, "
                 f"{st.get('pileCount', 0)}/{st.get('branchesNeeded', 6)} branches\n\n"
+                + (f"seeing for the first time: {', '.join(st.get('firsts') or []) or '(nothing new)'}\n\n")
                 + ("Recent conversation:\n" + "\n".join(convo)
                    if convo else "Neither of you has said anything yet.")
                 + f"\n\nSay one line to {st.get('otherName')}."
@@ -489,6 +499,10 @@ class Handler(BaseHTTPRequestHandler):
                 f"your previous goal: {st.get('lastGoal') or '(none)'}\n"
                 f"the other creature said to you: "
                 + ("; ".join(st.get("fromOther") or []) or "(nothing)") + "\n"
+                f"seeing for the FIRST TIME right now: "
+                + (", ".join(st.get("firsts") or []) or "(nothing new)") + "\n"
+                f"things you have encountered before: "
+                + (", ".join(st.get("knows") or []) or "(nothing yet — you are new here)") + "\n"
                 f"what you have tried recently: "
                 + (", ".join(f"{h.get('goal')} ({h.get('when')})"
                              for h in (st.get('recent') or [])) or "nothing yet")
