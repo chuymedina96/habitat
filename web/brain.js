@@ -122,6 +122,66 @@ export class Brain {
     }
   }
 
+  // Learning from a teacher, which this network has never had.
+  //
+  // Everything else here is reinforcement and selection: "that was good", or
+  // "you outlived the other one". Neither carries a TARGET, so neither can say
+  // what the right answer was — only whether the wrong one felt bad.
+  //
+  // A planner decision does carry a target. GPT picked forward 0.8, turn -0.2;
+  // the network wanted forward 0.3, turn +0.4. That difference is an error
+  // signal with a direction, and an error with a direction can be
+  // backpropagated. This is the textbook two-layer gradient step, ~15 lines,
+  // and it is the only place in this project where the network is told what it
+  // should have done.
+  //
+  // `mask` says which outputs have a teacher. The concept units have none —
+  // nothing knows what they SHOULD be, which is exactly why they are left to
+  // evolve and be measured afterwards rather than trained.
+  learn(target, mask, lr = 0.02) {
+    const [nIn, nHid, nOut] = this.shape;
+    const dOut = new Float32Array(nOut);
+    let loss = 0;
+    for (let k = 0; k < nOut; k++) {
+      if (!mask[k]) continue;
+      const err = target[k] - this.aOut[k];
+      loss += err * err;
+      // tanh'(x) = 1 - tanh(x)^2, and aOut already holds tanh(x).
+      dOut[k] = err * (1 - this.aOut[k] * this.aOut[k]);
+    }
+
+    const dHid = new Float32Array(nHid);
+    for (let j = 0; j < nHid; j++) {
+      let acc = 0;
+      for (let k = 0; k < nOut; k++) {
+        if (!mask[k]) continue;
+        acc += dOut[k] * this.w2[j * nOut + k];
+        const w = this.w2[j * nOut + k] + lr * dOut[k] * this.aHid[j];
+        this.w2[j * nOut + k] = Math.max(-2, Math.min(2, w));
+      }
+      dHid[j] = acc * (1 - this.aHid[j] * this.aHid[j]);
+      this.b1[j] = Math.max(-2, Math.min(2, this.b1[j] + lr * dHid[j]));
+    }
+    for (let k = 0; k < nOut; k++) {
+      if (!mask[k]) continue;
+      this.b2[k] = Math.max(-2, Math.min(2, this.b2[k] + lr * dOut[k]));
+    }
+
+    // The input layer is 883 wide and most of it is near-zero pixels, so this
+    // is the expensive half. Skipping inputs that carry nothing costs one
+    // comparison and saves most of 28,256 multiply-adds per step.
+    for (let i = 0; i < nIn; i++) {
+      const x = this.aIn[i];
+      if (Math.abs(x) < 0.02) continue;
+      const row = i * nHid;
+      for (let j = 0; j < nHid; j++) {
+        const w = this.w1[row + j] + lr * dHid[j] * x;
+        this.w1[row + j] = Math.max(-2, Math.min(2, w));
+      }
+    }
+    return loss;
+  }
+
   mutate(rate = 0.10, scale = 0.22) {
     for (const w of [this.w1, this.b1, this.w2, this.b2]) {
       for (let i = 0; i < w.length; i++) if (Math.random() < rate) w[i] += gauss() * scale;

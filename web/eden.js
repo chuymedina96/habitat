@@ -561,6 +561,7 @@ class Creature {
     this.pushing = 0; this.pushed = 0; this.stonesHome = 0;
     this.approach = 0;
     this.carrying = null; this.stacked = 0;
+    this.wasPlanned = false; this.taught = 0;
     this.touchingStone = false;
     this.treeBites = 0; this.brokeAt = null;
     // Head-height camera anchor — this is where first person looks from, so it
@@ -1452,9 +1453,12 @@ function judgeObedience(force = false) {
   if (complied === null && elapsed < OBEY_WINDOW_MS && !force) return;
   if (complied === null) complied = false;     // the window closed unheeded
 
-  // Reinforce the weights that were active. This is the same nudge G and N
-  // apply by hand — the only difference is that the world is pressing the key.
-  c.brain.reinforce(complied ? +1 : -1);
+  // Reinforce the weights that were active — but only if the NETWORK was the
+  // one obeying. Under a planner the compliance is GPT's, and crediting the
+  // reflex net for it is the same mistake evolution was making: praising a
+  // system for a decision it did not take. The planner learns from obedience
+  // through distillation instead, which credits the right thing.
+  if (!isPlanned(c)) c.brain.reinforce(complied ? +1 : -1);
   if (complied) c.obeyed++;
   logEvent("obey", `${c.name} ${complied ? "OBEYED" : "ignored"} "${word}"`,
            `${elapsed > 1000 ? (elapsed / 1000).toFixed(1) + "s" : ""}`);
@@ -2052,6 +2056,57 @@ const isPlanned = (c) => plannerOn && !(driving && c === crew[focus]);
 // Kept for the panels, which show one at a time.
 const plannedCreature = () => crew.find(isPlanned) ?? null;
 
+// ── the net learns from the planner ──────────────────────────────────────
+// Handing GPT the wheel silently disconnected the learning layer from its own
+// consequences. Evolution was still cloning whichever BRAIN belonged to the
+// highest-scoring creature — but the eating, pushing and surviving were done by
+// the planner, so network weights were being kept or discarded for outcomes
+// they had no part in. Selection on noise. Same for reinforcement: obedience
+// was judged and the reflex net was reinforced for a decision the planner made.
+//
+// The fix is better than reverting. The planner is a TEACHER: every decision it
+// makes is a labelled example of what to do in a situation, and the network
+// runs on that same situation every frame anyway. So it learns to predict its
+// teacher — behavioural cloning, and the first real learning signal this
+// network has ever had, because it is the first one that carries a target.
+//
+// Only the four action outputs are taught. The 8 concept units have no teacher,
+// which is deliberate: nothing knows what they SHOULD be, and that is exactly
+// why they are left to evolve and be measured afterwards instead.
+const TEACH_MASK = [1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+const teachTarget = new Float32Array(N_OUT);
+const agreeLog = [];              // bounded; rolling agreement with the teacher
+
+function learnFromPlanner(c, act, goal) {
+  teachTarget[0] = Math.max(-1, Math.min(1, act.forward));
+  teachTarget[1] = Math.max(-1, Math.min(1, act.turn));
+  // The planner does not emit an eat scalar; its GOAL is the label.
+  teachTarget[2] = (goal === "eat" || goal === "eat_the_tree") ? 0.9 : -0.2;
+  teachTarget[3] = act.push > 0.25 ? 0.9 : -0.2;
+
+  // How close was the network's OWN opinion, before being corrected? This is
+  // the number that says whether anything is being learned, and it has to be
+  // read before learn() moves the weights.
+  let err = 0;
+  for (let k = 0; k < 4; k++) {
+    const d = teachTarget[k] - c.brain.aOut[k];
+    err += d * d;
+  }
+  const agreement = Math.max(0, 1 - Math.sqrt(err / 4));
+  agreeLog.push(agreement);
+  if (agreeLog.length > 600) agreeLog.shift();
+
+  c.brain.learn(teachTarget, TEACH_MASK, 0.015);
+  c.taught = (c.taught || 0) + 1;
+}
+
+/** Rolling agreement between student and teacher, or null before it means anything. */
+function studentAgreement() {
+  if (agreeLog.length < 30) return null;
+  const recent = agreeLog.slice(-300);
+  return recent.reduce((a, b) => a + b, 0) / recent.length;
+}
+
 // ── first times ──────────────────────────────────────────────────────────
 // They woke up here knowing nothing, and the prompts were telling them they
 // would freeze if they did not build — which makes every thought instrumental.
@@ -2201,7 +2256,14 @@ function saveBest() {
 
 function nextGeneration() {
   const champ = crew.reduce((a, b) => (b.fitness > a.fitness ? b : a));
-  if (champ.fitness > bestFitness) {
+  // Only crown a brain that actually EARNED the score.
+  //
+  // While the planner drives, fitness measures GPT's decisions, so cloning the
+  // highest-scoring creature's weights kept or discarded networks for work they
+  // did not do. The learning that matters under a planner is distillation, not
+  // selection, so leave bestBrain alone rather than poisoning it with noise.
+  const earnedIt = !champ.wasPlanned;
+  if (earnedIt && champ.fitness > bestFitness) {
     bestFitness = champ.fitness;
     bestBrain = champ.brain.clone();
     saveBest();
@@ -2219,6 +2281,7 @@ function nextGeneration() {
     c.warmth = 1; c.sheltered = false;
     c.pushing = 0; c.pushed = 0; c.stonesHome = 0;
     c.approach = 0;
+    c.wasPlanned = false; c.taught = 0;
     if (c.carrying) { c.carrying.carriedBy = null; c.carrying = null; }
     c.stacked = 0;
     c.hunger = 0.3; c.thirst = 0.3; c.energy = 0.8;
@@ -2453,6 +2516,79 @@ function updateHud(c, fwd, turn, eat) {
     }
   }
 
+  renderLog(document.getElementById("eventlog"));
+
+  const pl = document.getElementById("planner");
+  if (pl) {
+    const who = plannedCreature();
+    if (!plannerOn) {
+      pl.textContent = "off — both creatures on reflex only (O to turn on)";
+      pl.style.color = "#5f6f78";
+    } else if (plannerFor(crew[focus])?.status) {
+      pl.textContent = plannerFor(crew[focus]).status;
+      pl.style.color = "#c48a7f";
+    } else if (plannerFor(crew[focus])?.plan) {
+      const p = plannerFor(crew[focus]).plan;
+      const who2 = crew[focus];
+      pl.textContent =
+        `${isPlanned(who2) ? "DRIVING" : "(you hold)"} ${who2.name} — ${p.goal.toUpperCase()}`
+        + `${p.invented ? ` (invented "${p.invented}")` : ""}\n`
+        + `"${p.say}"\n${p.why}`
+        + (who2.reflexWanted ? `\nits reflex net wanted: ${who2.reflexWanted}` : "")
+        + (plannerFor(who2).thinking ? "\nthinking…" : "");
+      pl.style.color = "#cfe0d4";
+    } else {
+      pl.textContent = plannerFor(crew[focus])?.thinking
+        ? "thinking…" : "waiting for a first plan…";
+      pl.style.color = "#8fa896";
+    }
+  }
+
+  const sh = document.getElementById("shelter");
+  if (sh) {
+    const n = stonesPlaced();
+    const bar = "█".repeat(n) + "░".repeat(STONE_COUNT - n);
+    const raining = wet > 0.4;
+    sh.textContent =
+      `shelter ${bar} ${n}/${STONE_COUNT}`
+      + (n === STONE_COUNT ? " — finished" : " — a stone moves only when BOTH push")
+      + `\nroof ${"▮".repeat(Math.min(pile.count, BRANCHES_NEEDED))}`
+      + `${"▯".repeat(Math.max(0, BRANCHES_NEEDED - pile.count))}`
+      + ` ${pile.count}/${BRANCHES_NEEDED} branches — a shelter needs BOTH`
+      + `\n${raining ? "RAINING" : "dry"}  ·  `
+      + crew.map((c) => `${c.name} warmth ${(c.warmth * 100).toFixed(0)}%`
+          + (c.sheltered ? " (sheltered)" : "")
+          + (c.pushing > 0.25 ? " pushing" : "")
+          + (c.carrying ? " carrying" : "")).join("   ");
+    sh.style.color = raining && stonesPlaced() < STONE_COUNT ? "#c4a97f" : "#8fa896";
+  }
+
+  // The two economies, plus how much of the teacher the student has absorbed.
+  // Without these you cannot tell whether signalling, obedience or distillation
+  // is actually being learned, which is the only question that matters here.
+  //
+  // This block was deleted by accident once — a splice from the dialogue panel
+  // to the reply panel swallowed everything between them, including this. It is
+  // restored and the lesson is in the commit: slice by explicit boundaries, not
+  // by "from this landmark to that one".
+  const sc = document.getElementById("society");
+  if (sc) {
+    const rate = obedienceRate();
+    const agree = studentAgreement();
+    const taught = crew.reduce((n, c) => n + (c.taught || 0), 0);
+    const recent = helpLog.slice(-3).map((h) => `${h.who} → ${h.to} (${h.kind})`).join(" · ");
+    sc.textContent =
+      `helped: ${crew.map((c) => `${c.name} ${c.helped}`).join("  ")}`
+      + `   ·   pushed together: ${crew[0].pushed.toFixed(1)}s`
+      + (rate === null ? "   ·   obedience: not enough commands yet"
+                       : `   ·   obedience: ${(rate * 100).toFixed(0)}% of last ${obeyLog.length}`)
+      + (agree === null
+          ? `\nthe net is learning from the planner — ${taught} lessons so far`
+          : `\nthe net agrees with the planner ${(agree * 100).toFixed(0)}%`
+            + ` after ${taught.toLocaleString()} lessons`)
+      + (recent ? `\n${recent}` : "");
+  }
+
   const rp = document.getElementById("reply");
   rp.textContent = reply || (ears.listening
     ? "say something — it will answer" : "press M to talk to it");
@@ -2580,6 +2716,10 @@ function tick() {
       // One-shot world actions. Attempted rather than asserted: pick_up fails
       // if nothing is in reach, which is information the planner sees next tick
       // through `carrying` rather than something to pretend succeeded.
+      // Every planner decision is a lesson. The network already ran on this
+      // exact frame above, so its opinion is sitting there to be corrected.
+      c.wasPlanned = true;
+      learnFromPlanner(c, act, planner.plan?.goal);
       if (act.act === "pick") tryPickUp(c);
       else if (act.act === "drop") tryDrop(c);
       for (let k = 0; k < steps; k++) c.update(dt, act.forward, act.turn, 0.9);

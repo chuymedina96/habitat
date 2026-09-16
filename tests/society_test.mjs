@@ -49,6 +49,9 @@ function load() {
     THREE: { Vector3: class { constructor(x, y, z) { this.x = x; this.y = y; this.z = z; } } },
     flash: () => {},
     logEvent: () => {},   // the log is not what these tests are about
+    // These tests are about the reflex net's own obedience, so it is
+    // never the planner-driven case.
+    isPlanned: () => false,
     HEAR_THRESHOLD: 0.10,
     __tick: (ms) => { clock += ms; },
   };
@@ -256,6 +259,22 @@ test("eating when told is rewarded", () => {
   s.tick(800);
   s.judgeObedience();
   eq(s.a.obeyed, 1, "obeyed eat");
+});
+
+test("a PLANNER-driven creature is not reinforced for obeying", () => {
+  // The compliance would be GPT's, not the network's. Crediting the reflex net
+  // for it is the same mistake evolution was making: praising a system for a
+  // decision it did not take.
+  const s = fresh();
+  s.ctx.isPlanned = () => true;              // planner has the wheel
+  s.a.group.position.x = 10;
+  s.commandIssued("come", s.a);
+  s.a.group.position.x = 6;
+  s.tick(800);
+  s.judgeObedience();
+  eq(s.a.obeyed, 1, "it still counts as obeyed");
+  eq(s.a.brain.nudges.length, 0, "but the NET must not be reinforced for it");
+  s.ctx.isPlanned = () => false;
 });
 
 test("a word that is not a command opens no window", () => {

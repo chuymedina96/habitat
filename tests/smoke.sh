@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # absolute, captured before any cd
 # Load-time smoke test.
 #
 # There is no browser available here, so eden.js is evaluated under a permissive
@@ -26,3 +27,9 @@ node ../alive_test.mjs
 
 # Perception. A world it cannot see is a world it cannot learn.
 node ../vision_test.mjs
+
+# ── every HUD panel must still be written to ────────────────────────────────
+# A splice from one panel to another once swallowed four of them silently. The
+# module still evaluated, the game still ran, and the panels were simply blank
+# forever. Cheap to pin, invisible otherwise.
+node "$HERE/panels_test.mjs" || exit 1
