@@ -1,22 +1,48 @@
-"""A tiny proxy so the Gemini key never reaches the browser.
+"""The whole server: the garden, and the mind behind it.
 
-Without this the key would sit in client-side JavaScript, readable by anyone
-with devtools open and permanently baked into anything you deploy. A key that
-can spend money does not go in a file the browser downloads.
+It exists so the Gemini key never reaches the browser. Without it the key would
+sit in client-side JavaScript, readable by anyone with devtools open and
+permanently baked into anything you deploy. A key that can spend money does not
+go in a file the browser downloads.
 
 It also throttles. Two creatures narrating every frame would be thousands of
 calls a minute; the browser asks at most every few seconds and this refuses
 anything faster.
 
-    python3 server/mind.py          # localhost:8421
+    python3 server/mind.py          # http://127.0.0.1:8420
+
+ONE process, ONE port, serving both web/ and the API. That used to be two
+servers on two ports, with the port of the second one hardcoded into the
+JavaScript — which works on a laptop and cannot work anywhere else, because a
+deployed app gets exactly one port and it is assigned at boot. Folding them
+together also means the thing you test locally is the thing that runs in
+production, rather than a near-miss of it.
+
+Threaded, and that is not an optimisation. A planning call takes up to 25
+seconds. Single-threaded, that call blocks the static files, the other
+creature's plan, and every other visitor — so the page would hang while
+something thought. On a platform with a 30-second router timeout that is the
+difference between working and not.
 """
 
+import functools
 import json
 import os
 import random
 import time
 import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+# web/ relative to this file, not to the working directory. Launching from the
+# project root once served the repository instead of the app, which looks
+# exactly like the page having reverted to nothing.
+WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                   "web")
+# Assigned by the platform in production; a fixed number only on a laptop.
+PORT = int(os.environ.get("PORT", 8420))
+# 0.0.0.0 in a container, because the router connects from outside it and
+# 127.0.0.1 would refuse that connection — the classic silent deploy failure.
+HOST = os.environ.get("HOST", "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1")
 
 # Provider-agnostic on purpose.
 #
@@ -321,8 +347,50 @@ _last = {"t": 0.0}
 _interp_cache = {}
 MIN_GAP = 2.5      # seconds between upstream calls, total
 
+# A public URL spends a real key, and anybody can open it.
+#
+# Every throttle above this one is per-browser: the client's own timers, its
+# cache, its coalescing. None of that survives a stranger with devtools or ten
+# tabs, and the bill is the deployer's. This is the one limit that cannot be
+# argued with from outside — a hard count of upstream calls per day, in the
+# server, reported to the browser as the quota state the UI already knows how to
+# explain.
+#
+# It is deliberately a blunt instrument. Fairness between visitors would need
+# identity, identity would need accounts, and the thing being protected is a
+# spending limit rather than a resource anybody has a claim on.
+DAILY_CAP = int(os.environ.get("MIND_DAILY_CAP", 1500))
+_budget = {"day": None, "spent": 0}
 
-class Handler(BaseHTTPRequestHandler):
+
+def _charge():
+    """Count one upstream call, or refuse. Raises QuotaExhausted when spent."""
+    today = time.strftime("%Y-%m-%d")
+    if _budget["day"] != today:
+        _budget.update(day=today, spent=0)
+    if _budget["spent"] >= DAILY_CAP:
+        raise QuotaExhausted(f"daily cap of {DAILY_CAP} calls reached")
+    _budget["spent"] += 1
+
+
+class Handler(SimpleHTTPRequestHandler):
+    """POST is the mind; everything else is the garden's static files.
+
+    Inheriting SimpleHTTPRequestHandler means do_GET, ranges, mime types and
+    index.html resolution all come for free and correct. Only do_POST is ours.
+    """
+
+    def end_headers(self):
+        # No-store, on everything.
+        #
+        # http.server caches aggressively, so an edit can be live on disk,
+        # correct in curl, and still stale in the browser — which is
+        # indistinguishable from the feature never having been built.
+        self.send_header("Cache-Control", "no-store, must-revalidate")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
+        super().end_headers()
+
     def _send(self, code, obj):
         body = json.dumps(obj).encode()
         self.send_response(code)
@@ -381,6 +449,10 @@ class Handler(BaseHTTPRequestHandler):
         # broken rather than the upstream being busy. 500/502/503/504 and read
         # timeouts are all the same situation: try again shortly.
         RETRY_CODES = {429, 500, 502, 503, 504}
+        # Charged once per logical call, not once per retry: a busy upstream is
+        # not the visitor spending money, and billing them for it would empty
+        # the day's budget on the first bad afternoon.
+        _charge()
         last = None
         for attempt in range(tries):
             try:
@@ -683,9 +755,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print("mind proxy on http://127.0.0.1:8421", flush=True)
+    print(f"eden on http://{'127.0.0.1' if HOST == '0.0.0.0' else HOST}:{PORT}",
+          flush=True)
+    print(f"  serving   {WEB}", flush=True)
     print(f"  provider  {URL}", flush=True)
-    print(f"  model     {MODEL}   (interpret / narrate)", flush=True)
+    print(f"  model     {MODEL}   (interpret / narrate / talk)", flush=True)
     print(f"  planner   {PLAN_MODEL}   (decides what they do)", flush=True)
     print(f"  key       {'set (' + KEY[:6] + '…)' if KEY else 'MISSING'}", flush=True)
-    HTTPServer(("127.0.0.1", 8421), Handler).serve_forever()
+    print(f"  budget    {DAILY_CAP} upstream calls per day", flush=True)
+    ThreadingHTTPServer.allow_reuse_address = True
+    handler = functools.partial(Handler, directory=WEB)
+    ThreadingHTTPServer((HOST, PORT), handler).serve_forever()

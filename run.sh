@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Eden — both servers. The API key stays server-side; see server/mind.py.
+# Eden — one server. The API key stays server-side; see server/mind.py.
 #
-#   ./run.sh                          Gemini (default, free)
+#   ./run.sh                          Gemini (default, free tier)
 #   MIND_BASE_URL=https://api.openai.com/v1 MIND_API_KEY=sk-... ./run.sh
 #   MIND_BASE_URL=http://localhost:11434/v1 MIND_MODEL=llama3 ./run.sh
 #
 # Any OpenAI-compatible endpoint works — that is the whole protocol this speaks.
+#
+# This used to start two servers on two ports. It starts one, on one port, which
+# is exactly what runs in production — so "works locally, breaks deployed" has
+# one fewer place to hide.
 set -e
 cd "$(dirname "$0")"
 
@@ -19,12 +23,4 @@ fi
 
 PY=python3
 [ -x .venv/bin/python ] && PY=.venv/bin/python
-
-$PY server/mind.py &
-MIND=$!
-python3 serve.py &        # no-cache, serves web/
-WEB=$!
-trap "kill $MIND $WEB 2>/dev/null" EXIT
-echo "  garden : http://127.0.0.1:8420"
-echo "  mind   : http://127.0.0.1:8421"
-wait
+exec $PY server/mind.py

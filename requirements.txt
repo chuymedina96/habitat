@@ -1,0 +1,11 @@
+# Deliberately empty.
+#
+# The web build is pure standard library: http.server, json, urllib. Nothing to
+# install, nothing to go out of date, nothing to break a deploy at 2am.
+#
+# numpy and pygame-ce are needed only by main.py, the original 2D build, which
+# does not run on the server. Installing them here would add a hundred megabytes
+# and a compiler step to a deploy that needs neither.
+#
+# The file still has to EXIST: it is what tells the platform this is a Python
+# app at all. An empty one is the correct answer, not an oversight.

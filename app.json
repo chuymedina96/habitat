@@ -1,0 +1,26 @@
+{
+  "name": "eden",
+  "description": "Two creatures in a garden, with neural networks for brains and a language model for deliberation.",
+  "repository": "https://github.com/",
+  "keywords": ["neural-network", "simulation", "three.js", "llm"],
+  "env": {
+    "GEMINI_API_KEY": {
+      "description": "A Google AI Studio key. Free tier is enough to watch them think. Alternatively set MIND_API_KEY + MIND_BASE_URL for OpenAI or any OpenAI-compatible endpoint.",
+      "required": false
+    },
+    "MIND_API_KEY": {
+      "description": "An OpenAI (or compatible) key. Set MIND_BASE_URL alongside it.",
+      "required": false
+    },
+    "MIND_BASE_URL": {
+      "description": "https://api.openai.com/v1 for OpenAI. Defaults to Gemini's OpenAI-compatible shim.",
+      "required": false
+    },
+    "MIND_DAILY_CAP": {
+      "description": "Hard ceiling on upstream model calls per day. This is the only limit a visitor cannot get around, and the bill is yours.",
+      "value": "1500"
+    }
+  },
+  "formation": { "web": { "quantity": 1, "size": "basic" } },
+  "buildpacks": [{ "url": "heroku/python" }]
+}

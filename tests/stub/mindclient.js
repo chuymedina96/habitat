@@ -17,7 +17,17 @@
 // The point of all three is the same: the network is the slow, expensive,
 // rate-limited part, so the cheapest request is the one never sent.
 
-const BASE = "http://127.0.0.1:8421";
+// Same origin, because one server now serves both the garden and the mind.
+//
+// This was "http://127.0.0.1:8421" — the port of a second, separate server,
+// baked into the JavaScript. That works on one laptop and nowhere else: a
+// deployed app is given exactly one port, at boot, and it is not that one. A
+// relative URL is also what keeps the deployed version free of CORS entirely.
+//
+// Opening index.html straight off disk has a file: origin with no server behind
+// it, so fall back to the dev port for that case rather than failing silently.
+const BASE = (typeof location !== "undefined" && /^https?:$/.test(location.protocol))
+  ? "" : "http://127.0.0.1:8420";
 
 // Bounded so an overnight run cannot grow the cache without limit. 400 entries
 // of short strings is tens of KB.
