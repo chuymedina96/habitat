@@ -3,7 +3,7 @@ import { Brain, WORDS } from "./brain.js";
 import { Ears } from "./voice.js";
 import { ProbeSet } from "./probes.js";
 import { CONCEPTS, Lexicon } from "./lexicon.js";
-import { ask, mindStatusLine } from "./mindclient.js";
+import { ask, mindStatusLine, presenceLine } from "./mindclient.js";
 import { Planner } from "./planner.js";
 import { logEvent, renderLog, logAsText, clearLog } from "./eventlog.js";
 import { NetViz } from "./netviz.js";
@@ -2373,6 +2373,32 @@ let micStatus = "", micStatusAt = 0;
   box.addEventListener("keyup", (e) => e.stopPropagation());
 }
 
+// Polled rather than pushed, every 15 seconds. This costs nothing — it reads a
+// counter in our own server and never touches the provider — and 15s is often
+// enough to watch a number climb while you play with it.
+let usage = null;
+async function pollUsage() {
+  try {
+    const r = await fetch(new URL("/usage", location.href));
+    usage = await r.json();
+  } catch { /* the panel says "waiting"; a missing counter is not an error */ }
+}
+// Driven from the frame loop rather than by setInterval.
+//
+// A module-scope setInterval hung the load-time smoke test outright: node has no
+// reason to exit while a timer is pending, so importing this file never
+// returned. It was also the wrong shape regardless — a bare interval keeps
+// polling a hidden tab forever, which is the exact behaviour the idle gating
+// above exists to stop.
+const USAGE_EVERY = 15000;
+let usageAt = -Infinity;
+function maybePollUsage() {
+  if (typeof document !== "undefined" && document.hidden) return;
+  if (performance.now() - usageAt < USAGE_EVERY) return;
+  usageAt = performance.now();
+  pollUsage();
+}
+
 let flashMsg = "", flashAt = 0;
 function flash(w) { flashMsg = w; flashAt = performance.now(); }
 
@@ -2525,6 +2551,7 @@ function updateHud(c, fwd, turn, eat) {
   // Throttled inside the client (one call per 2.5s max), so calling it every
   // HUD tick costs a map lookup and a comparison, not a request.
   converseBetween();     // throttled inside
+  maybePollUsage();      // local counter; never touches the provider
   exchange();
   judgeObedience();     // O(1); resolves at most one open command
 
@@ -2617,6 +2644,33 @@ function updateHud(c, fwd, turn, eat) {
           : `\nthe net agrees with the planner ${(agree * 100).toFixed(0)}%`
             + ` after ${taught.toLocaleString()} lessons`)
       + (recent ? `\n${recent}` : "");
+  }
+
+  // ── what this is costing ───────────────────────────────────────────────
+  //
+  // Real numbers from the provider, not my arithmetic. Everything I could say
+  // about the running cost of this project was an estimated per-call token count
+  // times a guessed call rate, and nobody should have to trust an estimate about
+  // their own bill. The server keeps what the API actually reported.
+  //
+  // `cached` is the number to watch: PLAN_SYSTEM is a static 2000-token block
+  // resent on every plan call and is about 61% of all input tokens, so whether
+  // the provider is serving it from cache dominates what this costs.
+  const uc = document.getElementById("usage");
+  if (uc) {
+    if (usage) {
+      const k = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(2)}M`
+                     : n >= 1e3 ? `${(n / 1e3).toFixed(0)}k` : `${n}`;
+      const pct = usage.in ? Math.round(usage.cached / usage.in * 100) : 0;
+      uc.textContent =
+        `today: ${usage.calls} calls · ${k(usage.in)} in · ${k(usage.out)} out`
+        + `\ncached: ${k(usage.cached)} of input (${pct}%)`
+        + `  ${usage.in && !usage.cached ? "— nothing cached, the static prompt is being paid for every time" : ""}`
+        + `\nbudget left: ${usage.callsLeft} calls · ${k(usage.tokensLeft)} tokens`
+        + (presenceLine() ? `\n${presenceLine()}` : "");
+    } else {
+      uc.textContent = "waiting for the first call…";
+    }
   }
 
   // ── is the voice worth listening to? ───────────────────────────────────

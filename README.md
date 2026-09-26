@@ -111,11 +111,53 @@ git push heroku main
 so there is nothing to install and nothing to break a deploy. The file still has
 to exist, because it is what identifies this as a Python app.
 
+### What it costs to run
+
+Measured from the throttle table, with both creatures planned (the default) and
+every gate saturated:
+
+| call | per hour | input tokens/hour |
+|---|---|---|
+| `plan` | 800 | 2,070,000 |
+| `talk` | 554 | 370,000 |
+| `dialogue` | 257 | 179,000 |
+| **total** | **1,611** | **~2.6M** |
+
+Three things follow from that, and all three shaped the code:
+
+**`plan` is 79% of the bill, and `PLAN_SYSTEM` alone is 61% of every input
+token** — a static 2,000-token block re-sent on every call. Whether the provider
+serves it from its prompt cache is therefore the single largest factor in what
+this costs, which is why `/usage` reports `cached` separately. If that number
+stays at zero, the static prompt is being paid for in full every time.
+
+**The dominant knob is the `plan` throttle** in `web/mindclient.js` — one number.
+Raising it from 9s to 20s cuts total spend by more than half; the creatures
+re-decide less often, which is mostly invisible because `situationSignature`
+already refuses to re-plan an unchanged world.
+
+**An unattended tab used to spend indefinitely.** A backgrounded tab was safe by
+accident, since browsers stop `requestAnimationFrame`, but one left visible on a
+second monitor was not. The four self-driving call kinds now stop when the tab is
+hidden or after five minutes without input. Anything you initiate — typing,
+speaking — is never gated, because refusing those would break the feature to save
+a fraction of the cost.
+
+`GET /usage` returns the provider's own accounting, and the HUD shows it live.
+Every cost number here is an estimate; that endpoint is not.
+
 **`MIND_DAILY_CAP` is the limit that matters.** Every other throttle here is
 per-browser: the client's timers, its cache, its request coalescing. None of that
-survives a stranger with devtools open, and the bill is yours. The cap is a hard
-count of upstream calls per day, enforced in the server, surfaced to the page as
-the same "quota spent" state the UI already explains. It is blunt on purpose —
+survives a stranger with devtools open, and the bill is yours. There are two caps —
+`MIND_DAILY_CAP` on calls and `MIND_DAILY_TOKENS` on tokens — enforced in the
+server and surfaced to the page as the same "quota spent" state the UI already
+explains. Tokens are the honest unit: a `plan` call carries ~2,600 input tokens
+and an `interpret` call ~200, so counting them alike prices the expensive one at
+the cheap one's rate.
+
+The first version of this shipped `MIND_DAILY_CAP=1500`, which at a measured
+1,600 calls an hour is **56 minutes** of runtime wearing the word "daily". It
+would have stopped them mid-sentence and looked like a bug. It is blunt on purpose —
 being fair between visitors would need accounts, and what is being protected is
 a spending limit rather than something anyone has a claim on.
 

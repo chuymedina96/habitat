@@ -367,18 +367,76 @@ MIN_GAP = 2.5      # seconds between upstream calls, total
 # It is deliberately a blunt instrument. Fairness between visitors would need
 # identity, identity would need accounts, and the thing being protected is a
 # spending limit rather than a resource anybody has a claim on.
-DAILY_CAP = int(os.environ.get("MIND_DAILY_CAP", 1500))
+# Measured: a saturated simulation makes about 1600 calls an hour, so 1500 was
+# 56 MINUTES of runtime wearing the word "daily". It would have stopped them
+# mid-sentence and looked like a bug rather than a budget.
+DAILY_CAP = int(os.environ.get("MIND_DAILY_CAP", 6000))
+# And a call count is the wrong unit anyway. A plan call carries ~2600 input
+# tokens and an interpret call carries ~200, so counting them alike prices the
+# expensive thing at the cheap thing's rate. Tokens are what is actually billed.
+# 12M is roughly four hours of a saturated garden.
+DAILY_TOKENS = int(os.environ.get("MIND_DAILY_TOKENS", 12_000_000))
+
 _budget = {"day": None, "spent": 0}
+
+# ── what was actually spent ────────────────────────────────────────────────
+#
+# Every number I could give about this project's running cost was an estimate
+# multiplied by a guessed call rate, and an estimate is exactly what nobody
+# should have to trust about their own bill. The provider reports real usage on
+# every response; this keeps it.
+#
+# `cached` is the one worth watching. PLAN_SYSTEM is a static 2000-token block
+# sent on every plan call and accounts for about 61% of all input tokens, so
+# whether the provider is serving it from its prompt cache is the single largest
+# factor in what this costs — and it is a fact to read rather than a hope.
+_usage = {"day": None, "calls": 0, "in": 0, "out": 0, "cached": 0, "models": {}}
+
+
+def _today():
+    return time.strftime("%Y-%m-%d")
+
+
+def _roll():
+    """Reset both books on a date change. Called before every read and write."""
+    d = _today()
+    if _budget["day"] != d:
+        _budget.update(day=d, spent=0)
+    if _usage["day"] != d:
+        _usage.update(day=d, calls=0, **{"in": 0}, out=0, cached=0, models={})
 
 
 def _charge():
     """Count one upstream call, or refuse. Raises QuotaExhausted when spent."""
-    today = time.strftime("%Y-%m-%d")
-    if _budget["day"] != today:
-        _budget.update(day=today, spent=0)
+    _roll()
     if _budget["spent"] >= DAILY_CAP:
         raise QuotaExhausted(f"daily cap of {DAILY_CAP} calls reached")
+    if _usage["in"] + _usage["out"] >= DAILY_TOKENS:
+        raise QuotaExhausted(f"daily token budget of {DAILY_TOKENS:,} reached")
     _budget["spent"] += 1
+
+
+def _record(model, usage):
+    """Bank the provider's own accounting of a call that succeeded."""
+    if not isinstance(usage, dict):
+        return
+    _roll()
+    pin = int(usage.get("prompt_tokens") or 0)
+    out = int(usage.get("completion_tokens") or 0)
+    # Nested and named differently by provider; absent entirely on some. A
+    # missing field means "not reported", which must not read as "zero cached".
+    det = usage.get("prompt_tokens_details") or {}
+    cached = int(det.get("cached_tokens") or 0)
+    _usage["calls"] += 1
+    _usage["in"] += pin
+    _usage["out"] += out
+    _usage["cached"] += cached
+    m = _usage["models"].setdefault(model, {"calls": 0, "in": 0, "out": 0,
+                                            "cached": 0})
+    m["calls"] += 1
+    m["in"] += pin
+    m["out"] += out
+    m["cached"] += cached
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -387,6 +445,22 @@ class Handler(SimpleHTTPRequestHandler):
     Inheriting SimpleHTTPRequestHandler means do_GET, ranges, mime types and
     index.html resolution all come for free and correct. Only do_POST is ours.
     """
+
+    def do_GET(self):
+        # One path is not a file. Checked before delegating, or the static
+        # handler would answer /usage with a 404 and the endpoint would silently
+        # not exist.
+        if self.path.rstrip("/") == "/usage":
+            _roll()
+            total = _usage["in"] + _usage["out"]
+            return self._send(200, {
+                **{k: _usage[k] for k in ("calls", "in", "out", "cached", "models")},
+                "day": _usage["day"],
+                "callCap": DAILY_CAP, "tokenCap": DAILY_TOKENS,
+                "callsLeft": max(0, DAILY_CAP - _budget["spent"]),
+                "tokensLeft": max(0, DAILY_TOKENS - total),
+            })
+        return super().do_GET()
 
     def end_headers(self):
         # No-store, on everything.
@@ -465,8 +539,14 @@ class Handler(SimpleHTTPRequestHandler):
         for attempt in range(tries):
             try:
                 with urllib.request.urlopen(req, timeout=25) as r:
-                    msg = json.loads(r.read())["choices"][0]["message"]
+                    body = json.loads(r.read())
+                    msg = body["choices"][0]["message"]
                     text = (msg.get("content") or "").strip()
+                    # Recorded only for a call that actually produced something.
+                    # An empty completion is retried below, and banking it would
+                    # count one logical call several times.
+                    if text:
+                        _record(model, body.get("usage"))
                 # An empty completion is a FAILURE, not an answer. This model
                 # spends tokens reasoning before it emits anything and
                 # occasionally returns content: null, which used to sail
@@ -806,7 +886,9 @@ if __name__ == "__main__":
     print(f"  model     {MODEL}   (interpret / narrate / talk)", flush=True)
     print(f"  planner   {PLAN_MODEL}   (decides what they do)", flush=True)
     print(f"  key       {'set (' + KEY[:6] + '…)' if KEY else 'MISSING'}", flush=True)
-    print(f"  budget    {DAILY_CAP} upstream calls per day", flush=True)
+    print(f"  budget    {DAILY_CAP} calls or {DAILY_TOKENS:,} tokens per day",
+          flush=True)
+    print("  usage     GET /usage   (real numbers from the provider)", flush=True)
     ThreadingHTTPServer.allow_reuse_address = True
     handler = functools.partial(Handler, directory=WEB)
     ThreadingHTTPServer((HOST, PORT), handler).serve_forever()

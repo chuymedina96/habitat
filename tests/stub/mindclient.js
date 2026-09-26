@@ -63,6 +63,55 @@ const cache = new Map();          // key -> resolved value
 const inflight = new Map();       // key -> Promise
 const lastAt = new Map();         // kind -> timestamp
 
+// ── nobody is watching, so stop paying ─────────────────────────────────────
+//
+// A saturated garden makes roughly 1600 upstream calls an hour. A background tab
+// is already safe by accident — browsers stop requestAnimationFrame, so the loop
+// that would make those calls does not run — but a tab that is VISIBLE and
+// unattended is not. Left on a second monitor overnight, this quietly spends all
+// night on a conversation nobody will ever read.
+//
+// So the two expensive, self-driving kinds are gated on recent human presence.
+// Anything the person actually initiated is never gated: `interpret` and
+// `converse` exist because somebody just typed something, and refusing those
+// would break the feature to save a fraction of the cost.
+//
+// Presence is any real input, not focus. A tab can hold focus untouched for
+// hours, and a person reading the event log without touching anything is still
+// watching — which is why the timeout is generous rather than tight.
+const IDLE_MS = 5 * 60 * 1000;
+const SELF_DRIVEN = new Set(["plan", "talk", "dialogue", "narrate"]);
+let lastSeen = Date.now();
+export const presence = { idle: false, hidden: false };
+
+if (typeof document !== "undefined" && document.addEventListener) {
+  const awake = () => { lastSeen = Date.now(); };
+  for (const ev of ["keydown", "mousemove", "mousedown", "wheel", "touchstart"]) {
+    document.addEventListener(ev, awake, { passive: true });
+  }
+  // Coming back to the tab counts as arriving, so the garden resumes at once
+  // rather than after the next mouse twitch.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) awake();
+  });
+}
+
+/** True when this call should be skipped because nobody is there for it. */
+function unattended(kind) {
+  if (!SELF_DRIVEN.has(kind)) return false;
+  if (typeof document === "undefined") return false;
+  presence.hidden = !!document.hidden;
+  presence.idle = Date.now() - lastSeen > IDLE_MS;
+  return presence.hidden || presence.idle;
+}
+
+/** How the UI explains a garden that has gone quiet on purpose. */
+export function presenceLine() {
+  if (presence.hidden) return "paused — this tab is in the background";
+  if (presence.idle) return "paused after 5 minutes idle — move the mouse to resume";
+  return "";
+}
+
 /** Connection state, so the UI can say which kind of silence this is. */
 export const mindState = {
   ok: true,
@@ -104,6 +153,10 @@ export async function ask(kind, payload, cacheKey, lane = "") {
 
   const key = `${kind}:${cacheKey ?? JSON.stringify(payload)}`;
 
+  // Checked before the cache, because a cache hit on a self-driven kind would
+  // still let the simulation carry on thinking it was being answered.
+  if (unattended(kind)) return null;
+
   if (CACHEABLE.has(kind) && cache.has(key)) return cache.get(key);
   // Two callers asking the same thing at once wait on one request rather than
   // racing. This is what stops holding a key down from fanning out.
@@ -144,6 +197,10 @@ export async function ask(kind, payload, cacheKey, lane = "") {
 
 /** One line explaining the current silence, or "" when things are fine. */
 export function mindStatusLine() {
+  // A deliberate pause is not a failure and must be said first, or an idle
+  // garden reports itself as broken.
+  const p = presenceLine();
+  if (p) return p;
   // The advice has to match where this is running. "start the server" is
   // useless to a visitor on a deployed URL who cannot start anything, and it
   // reads as the page blaming them for it.
