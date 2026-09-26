@@ -41,3 +41,9 @@ node "$HERE/panels_test.mjs" || exit 1
 # that the voice's record can come out BOTH ways, which is the only thing that
 # makes it an experiment rather than decoration.
 node "$HERE/outcome_test.mjs" || exit 1
+
+# ── tilt steering ───────────────────────────────────────────────────────────
+# Trigonometry against a sensor no laptop has. Every way of getting it wrong
+# produces a phone that steers badly rather than a page that looks broken, so it
+# is invisible here and obvious in someone's hand.
+node "$HERE/touch_test.mjs" || exit 1

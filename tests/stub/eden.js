@@ -2,6 +2,7 @@ import THREEDEFAULT from "./three.js";
 const THREE = THREEDEFAULT;
 import { Brain, WORDS } from "./brain.js";
 import { Ears } from "./voice.js";
+import { Mobile } from "./touch.js";
 import { ProbeSet } from "./probes.js";
 import { CONCEPTS, Lexicon } from "./lexicon.js";
 import { ask, mindStatusLine, presenceLine } from "./mindclient.js";
@@ -2359,6 +2360,23 @@ const ears = new Ears((word, said) => {
 
 let micStatus = "", micStatusAt = 0;
 
+// ── hands for a phone ────────────────────────────────────────────────────
+//
+// Every callback here routes to the same code the matching key routes to, rather
+// than reimplementing the action. A touch bar that drifts out of step with the
+// keyboard is two control schemes to maintain and one of them will be wrong.
+const mobile = new Mobile({
+  KeyE: () => { driving = !driving; mobile.setDriving(driving);
+                flash(driving ? `you drive ${crew[focus].name}` : "both planned"); },
+  Tab:  () => { focus = (focus + 1) % crew.length; },
+  KeyM: () => ears.toggle(),
+  KeyG: () => { crew[focus].brain.reinforce(+1); flash("good"); },
+  KeyN: () => { crew[focus].brain.reinforce(-1); flash("no"); },
+  KeyH: () => document.getElementById("hud").classList.toggle("hidden"),
+  KeyC: () => { firstPerson = !firstPerson; },
+  status: (t) => { micStatus = t; micStatusAt = performance.now(); },
+});
+
 // A text box, wired to exactly the same path speech uses. Whatever you type is
 // interpreted, reaches the network as input neurons, and gets a reply — so the
 // feature never depends on a microphone permission.
@@ -2408,7 +2426,7 @@ const keys = {};
 addEventListener("keydown", (e) => {
   keys[e.code] = true;
   if (e.code === "KeyC") firstPerson = !firstPerson;
-  if (e.code === "KeyE") { driving = !driving;
+  if (e.code === "KeyE") { driving = !driving; mobile.setDriving(driving);
     flash(driving ? `you drive ${crew[focus].name}` : "both planned"); }
   if (e.code === "KeyM") ears.toggle();
   if (e.code === "KeyT") turbo = !turbo;
@@ -2449,7 +2467,11 @@ addEventListener("keyup", (e) => (keys[e.code] = false));
 addEventListener("resize", () => {
   camera.aspect = W() / H(); camera.updateProjectionMatrix();
   renderer.setSize(W(), H());
+  sizeNet();
 });
+// Rotating a phone changes the column width without always firing resize first,
+// and the reflow lands a frame or two later than the event.
+addEventListener("orientationchange", () => setTimeout(sizeNet, 300));
 renderer.domElement.addEventListener("click", () => renderer.domElement.requestPointerLock());
 addEventListener("mousemove", (e) => {
   if (document.pointerLockElement && driving) crew[focus].heading -= e.movementX * 0.0026;
@@ -2457,21 +2479,49 @@ addEventListener("mousemove", (e) => {
 
 // ── HUD ──────────────────────────────────────────────────────────────────
 const netCanvas = document.getElementById("net");
-// Backing store at device resolution so the curves are not soft on a retina
-// display, while CSS keeps the layout size fixed.
-const NET_W = 560, NET_H = 176;
-netCanvas.width = NET_W * Math.min(devicePixelRatio, 2);
-netCanvas.height = NET_H * Math.min(devicePixelRatio, 2);
-netCanvas.style.width = NET_W + "px";
-netCanvas.style.height = NET_H + "px";
-netCanvas.getContext("2d").scale(Math.min(devicePixelRatio, 2),
-                                 Math.min(devicePixelRatio, 2));
+
+// The mind diagram, sized to whatever space it actually has.
+//
+// This was a hard 560x176. On a 390px phone the single most interesting panel in
+// the project hung off the side of the screen, and the one the user asked to be
+// able to see was the one they could not.
+//
+// Two bugs came out of writing this properly. Assigning `.width` RESETS a
+// canvas, transform included — so the old code's devicePixelRatio `scale()` was
+// wiped two lines later by `netCanvas.width = NET_W`, and every curve had been
+// drawn at 1x and stretched on a retina display since the day it was written.
+// The comment above it claimed the opposite. Order matters: size the backing
+// store first, scale second, never touch .width again.
+const NET_H = 176;
+const NET_MAX = 560;
+let netW = NET_MAX;
+let netSized = false;
+
+function sizeNet() {
+  // The column's own width, minus nothing — the canvas is width:100% inside it,
+  // so offsetWidth of the parent is exactly the room available. Falls back to the
+  // desktop size before layout has happened.
+  const room = netCanvas.parentElement?.clientWidth || NET_MAX;
+  const w = Math.max(240, Math.min(NET_MAX, room));
+  const h = Math.round(NET_H * (w < NET_MAX ? Math.max(0.72, w / NET_MAX) : 1));
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  if (netW === w && netCanvas.height === Math.round(h * dpr)) return;
+  netW = w;
+  netCanvas.width = Math.round(w * dpr);
+  netCanvas.height = Math.round(h * dpr);
+  netCanvas.style.width = w + "px";
+  netCanvas.style.height = h + "px";
+  // After the resize, never before it.
+  netCanvas.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+  // NetViz draws against these, in CSS pixels.
+  netViz?.resize(w, h);
+}
+
 const netViz = new NetViz(netCanvas, {
   nVision: N_VISION, nNeeds: N_NEEDS, nWords: WORDS.length,
   nConcepts: N_CONCEPTS, nHidden: N_HIDDEN,
 });
-// The canvas is scaled, so draw in CSS pixels.
-netCanvas.width = NET_W; netCanvas.height = NET_H;
+sizeNet();
 
 // Probe rows, built once.
 const lexBox = document.getElementById("lexicon");
@@ -2553,6 +2603,11 @@ function updateHud(c, fwd, turn, eat) {
   // HUD tick costs a map lookup and a comparison, not a request.
   converseBetween();     // throttled inside
   maybePollUsage();      // local counter; never touches the provider
+  // The first sizing ran during module evaluation, when the HUD had not been
+  // laid out and clientWidth was 0 — so it took the 560px desktop fallback and
+  // kept it, which on a phone is the exact bug this was meant to fix. Re-measure
+  // once, on the first frame, when there is a real layout to measure.
+  if (!netSized) { netSized = true; sizeNet(); }
   exchange();
   judgeObedience();     // O(1); resolves at most one open command
 
@@ -2765,10 +2820,18 @@ function tick() {
   acc += dt;
   if (acc > 0.05) { acc = 0; renderVision(me); }
 
-  const fwd  = driving ? ((keys.KeyW || keys.ArrowUp) ? 1 : 0) : 0.55;
-  const turn = driving ? (((keys.KeyD || keys.ArrowRight) ? 1 : 0)
-                        - ((keys.KeyA || keys.ArrowLeft) ? 1 : 0)) : Math.sin(performance.now() * 0.0004) * 0.6;
-  const eat  = keys.Space ? 1 : 0;
+  // Keyboard OR touch, whichever is producing something. Added rather than
+  // branched on device type: a tablet with a keyboard attached should answer to
+  // both, and `Math.max` means neither can cancel the other out.
+  const kFwd = (keys.KeyW || keys.ArrowUp) ? 1 : 0;
+  const kTurn = ((keys.KeyD || keys.ArrowRight) ? 1 : 0)
+              - ((keys.KeyA || keys.ArrowLeft) ? 1 : 0);
+  const fwd  = driving ? Math.max(kFwd, mobile.forward) : 0.55;
+  // Tilt is an axis, so it only takes over when the keys are idle — otherwise a
+  // phone resting at a slight angle would fight every key press.
+  const turn = driving ? (kTurn || mobile.turn)
+                       : Math.sin(performance.now() * 0.0004) * 0.6;
+  const eat  = (keys.Space || mobile.eat) ? 1 : 0;
 
   ears.decay(dt);
   const nowMs = performance.now();

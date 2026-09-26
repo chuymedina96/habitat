@@ -57,6 +57,21 @@ export class NetViz {
     this.bands = buildBands(dims.nVision, dims.nNeeds, dims.nWords, dims.nConcepts);
     this.bandVal = new Float32Array(this.bands.length);
     this.pulse = 0;
+    // Logical size, in CSS pixels.
+    //
+    // draw() used to read c.width/c.height, which are the BACKING STORE — fine
+    // while those happened to equal the CSS size, and wrong the moment a
+    // devicePixelRatio transform is applied, because then every coordinate is
+    // scaled twice and most of the diagram lands outside the canvas. The host
+    // tells us the logical size instead.
+    this.w = canvas.width;
+    this.h = canvas.height;
+  }
+
+  /** Called by the host after it resizes the canvas. CSS pixels, not device. */
+  resize(w, h) {
+    this.w = w;
+    this.h = h;
   }
 
   // Collapse the raw input vector into band activations.
@@ -78,8 +93,8 @@ export class NetViz {
   }
 
   draw(brain, dt) {
-    const { ctx, c } = this;
-    const W = c.width, H = c.height;
+    const { ctx } = this;
+    const W = this.w, H = this.h;
     this.pulse = (this.pulse + dt * 0.9) % 1;
     ctx.clearRect(0, 0, W, H);
 

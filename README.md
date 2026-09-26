@@ -91,6 +91,50 @@ don't. Nothing here is a claim about the story.
 
 ---
 
+## On a phone
+
+The controls assumed a keyboard and a mouse with pointer lock, which on a phone
+is not a degraded experience but no experience: you could load the garden, watch
+two creatures wander, and reach none of `TAB`, `E`, `M`, `G`, `N`, `H` or `O`.
+The text box worked, which made it the only way in.
+
+Three separate problems, and only the first is layout:
+
+**The panel becomes a sheet.** The desktop HUD is a wide flex-wrap of columns
+with flex bases up to 560px. On a 390px screen that collapsed into one very long
+column of cramped 10px text inside a 46vh box — technically responsive, actually
+unreadable. Narrow screens get a single column, its own scroll, 62vh of height,
+and every font size raised by about 2px. The garden stays visible above it,
+because a panel that covers the world explains a world you can no longer see.
+
+**The mind diagram is sized in JS.** It was a hard 560×176, so the single panel
+most worth looking at hung off the side of the screen. Writing that properly
+turned up a bug that had been there since the panel was built: assigning
+`canvas.width` *resets* the context including its transform, so the old
+devicePixelRatio `scale()` was being wiped two lines later and every curve had
+been drawn at 1× and stretched on every retina display since. The comment above
+it claimed the opposite.
+
+**Tilt answers two problems at once,** which is why it is worth a permission
+prompt. Looking around needed a replacement for pointer lock, and steering needed
+an analogue axis; a phone in the hand already has a continuous two-axis input
+that nothing on screen has to make room for. Unlike a virtual joystick it does
+not cover the thing you are trying to watch.
+
+Tilt is off until you tap `tilt` — iOS gates the sensor behind a grant that only
+counts inside a user gesture, and always-on tilt makes reading the panel
+impossible. Switching it on **calibrates to however you are holding the phone**,
+because nobody holds one flat and measuring the deadzone from zero would mean
+permanent hard-left for anyone reading at a comfortable angle. Rotating the
+device swaps which axis means "sideways" and re-calibrates.
+
+`tests/touch_test.mjs` pins that maths. It is trigonometry against a sensor no
+laptop has, and every way of getting it wrong yields a phone that steers badly
+rather than a page that looks broken — invisible on this machine, obvious in
+somebody's hand.
+
+---
+
 ## Running it on a server
 
 One process, one port. `server/mind.py` serves `web/` *and* the API, which is

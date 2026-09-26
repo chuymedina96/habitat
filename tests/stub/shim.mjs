@@ -5,6 +5,11 @@ const el = () => ({
     putImageData(){}, clearRect(){}, beginPath(){}, arc(){}, fill(){}, stroke(){},
     moveTo(){}, bezierCurveTo(){}, fillRect(){}, fillText(){}, scale(){},
     createLinearGradient: () => ({ addColorStop(){} }),
+    // Added when the net canvas became responsive: sizing the backing store and
+    // then applying a devicePixelRatio transform is the only correct order, and
+    // the stub had no setTransform to apply.
+    setTransform(){}, resetTransform(){}, save(){}, restore(){}, translate(){},
+    closePath(){}, lineTo(){}, quadraticCurveTo(){}, measureText: () => ({ width: 0 }),
     set fillStyle(v){}, set strokeStyle(v){}, set lineWidth(v){},
     set font(v){}, set textAlign(v){},
   }),
@@ -12,6 +17,9 @@ const el = () => ({
   style:{}, textContent:"", innerHTML:"", children:[],
   querySelector: () => el(), width:0, height:0,
 });
+// No matchMedia, so isTouch() is false and the mobile controls stay inert here —
+// which is the desktop path and the one this test is about.
+globalThis.screen = { orientation: { angle: 0 } };
 globalThis.window = { innerWidth:1440, innerHeight:900, devicePixelRatio:2,
   speechSynthesis:{ speak(){}, cancel(){}, speaking:false },
   addEventListener(){}, location:{} };
