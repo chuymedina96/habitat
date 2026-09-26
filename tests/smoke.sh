@@ -33,3 +33,11 @@ node ../vision_test.mjs
 # module still evaluated, the game still ran, and the panels were simply blank
 # forever. Cheap to pin, invisible otherwise.
 node "$HERE/panels_test.mjs" || exit 1
+
+# ── the two measurement claims ──────────────────────────────────────────────
+# "It learned that follow_other does not work" and "listening to you has cost
+# it" are either facts about counted outcomes or sentences written in a prompt
+# and then believed. This is what keeps them the first kind — and in particular
+# that the voice's record can come out BOTH ways, which is the only thing that
+# makes it an experiment rather than decoration.
+node "$HERE/outcome_test.mjs" || exit 1

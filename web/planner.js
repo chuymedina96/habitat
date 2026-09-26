@@ -59,6 +59,148 @@ export class Planner {
     // reader — subtitles over a signal exchange. Neither mind ever received the
     // other's sentence, so nothing could be asked, refused or agreed.
     this.inbox = [];
+
+    // ── what actually happened ────────────────────────────────────────
+    //
+    // `history` recorded what it TRIED and never what came of it, so the
+    // creature could not learn a single thing at this level. It could see "I
+    // chose follow_other three times" and never "and the other one never came."
+    // Every lesson available to it was therefore about repetition, not about
+    // consequence — which is the difference between a habit and a mind.
+    //
+    // So each plan is judged when it ends, against a snapshot taken when it
+    // began, using world state rather than the model's opinion of itself. A
+    // model asked "did that work?" will tell you a story. `pileCount` before
+    // and after will not.
+    this.before = null;        // snapshot at the moment the current plan began
+    this.startedAt = 0;
+    this.learned = new Map();  // goal -> {tried, worked}
+
+    // ── whether listening to the voice is worth it ─────────────────────
+    //
+    // This is the experiment. A human speaks and the creature obeys because the
+    // prompt tells it to — which makes your authority an assumption rather than
+    // something you earned, and makes the whole exchange unfalsifiable. If it
+    // always obeys, its obedience tells you nothing.
+    //
+    // So both are measured, in the same units, and the creature is shown both:
+    // how fast its condition worsened while doing what the voice asked, and how
+    // fast it worsened while doing what it chose for itself. Distress rises on
+    // its own — hunger grows whatever anybody does — so an absolute number
+    // would be meaningless and only the COMPARISON says anything.
+    //
+    // That makes influence earnable and losable. Give it good instructions and
+    // the numbers say listening beats thinking; waste its time and they say the
+    // opposite, and it has grounds to ignore you. Neither outcome is written in
+    // by me, which is the only reason the result is worth having.
+    this.ledger = { voice: { secs: 0, drift: 0, n: 0 },
+                    own:   { secs: 0, drift: 0, n: 0 } };
+    this.fromVoice = false;    // was the current plan taken at your request?
+  }
+
+  /**
+   * How badly off it is, in one number. Lower is better.
+   *
+   * Summed rather than weighted because there is no principled exchange rate
+   * between hunger and cold, and inventing one would bury a judgement of mine
+   * inside a measurement.
+   */
+  static distress(s) {
+    return s.hunger + s.thirst + (1 - s.warmth);
+  }
+
+  /** World state worth comparing against later. Cheap; taken once per plan. */
+  snapshot(c) {
+    const w = this.w;
+    return {
+      hunger: c.hunger, thirst: c.thirst, warmth: c.warmth,
+      eaten: c.eaten || 0, carrying: !!w.carrying(c),
+      pile: w.pileCount(), stones: w.stonesPlaced(),
+      otherDist: w.otherDist(c), sheltered: !!c.sheltered,
+      known: c.seen ? c.seen.size : 0,
+    };
+  }
+
+  /**
+   * Did the plan that just ended achieve the thing it was for?
+   *
+   * Per-goal, because "worked" means something different for each one, and a
+   * single generic test would be wrong for all of them. Returns null when there
+   * is nothing to judge — `explore` and `wait` cannot fail, and scoring them
+   * would pad the record with successes that mean nothing.
+   */
+  static judge(goal, a, b) {
+    switch (goal) {
+      case "eat":          return b.eaten > a.eaten || b.hunger < a.hunger - 0.05;
+      case "eat_the_tree": return b.hunger < a.hunger - 0.3;
+      case "drink":        return b.thirst < a.thirst - 0.05;
+      case "get_branch":   return b.carrying && !a.carrying;
+      case "carry_to_pile": return b.pile > a.pile;
+      case "drop_it":      return !b.carrying;
+      case "push_stone":   return b.stones > a.stones;
+      case "go_shelter":   return b.sheltered;
+      case "follow_other": return b.otherDist < a.otherDist - 2;
+      case "go_look":      return b.known > a.known;
+      default:             return null;          // explore, wait — unfalsifiable
+    }
+  }
+
+  /**
+   * Close the books on the plan that is ending.
+   *
+   * Two separate records come out of one observation, which is why they live in
+   * one function: whether the GOAL was achieved (what it can learn about the
+   * world) and how its condition moved (what it can learn about the voice).
+   */
+  settle(c) {
+    if (!this.before || !this.plan) return;
+    const after = this.snapshot(c);
+    const secs = Math.max(0.5, (performance.now() - this.startedAt) / 1000);
+
+    const ok = Planner.judge(this.plan.goal, this.before, after);
+    if (ok !== null) {
+      const rec = this.learned.get(this.plan.goal) || { tried: 0, worked: 0 };
+      rec.tried++;
+      if (ok) rec.worked++;
+      this.learned.set(this.plan.goal, rec);
+    }
+
+    // Condition drift per second, bucketed by who chose this. The comparison is
+    // only fair because both buckets are measured the same way over the same
+    // kind of interval.
+    const book = this.ledger[this.fromVoice ? "voice" : "own"];
+    book.secs += secs;
+    book.drift += Planner.distress(after) - Planner.distress(this.before);
+    book.n++;
+  }
+
+  /**
+   * What it has learned, as sentences a planner can act on.
+   *
+   * Phrased as counts rather than as advice. "follow_other: tried 4, worked 0"
+   * lets it draw the conclusion; "stop choosing follow_other" would be me
+   * drawing the conclusion and calling it the creature's.
+   */
+  lessons() {
+    const out = [];
+    for (const [goal, r] of this.learned) {
+      if (r.tried < 2) continue;              // once is not a pattern
+      out.push(`${goal}: worked ${r.worked} of ${r.tried} times`);
+    }
+    return out;
+  }
+
+  /**
+   * The voice's track record, or null while there is not enough to compare.
+   *
+   * Both buckets need entries. Reporting one without the other invites exactly
+   * the unfounded conclusion this whole mechanism exists to avoid.
+   */
+  voiceRecord() {
+    const { voice, own } = this.ledger;
+    if (voice.n < 2 || own.n < 2) return null;
+    const rate = (b) => b.drift / b.secs;
+    return { voice: rate(voice), own: rate(own), n: voice.n };
   }
 
   /** Something was said to this creature by the HUMAN. Forces a re-plan. */
@@ -137,6 +279,14 @@ export class Planner {
       lastGoal: this.plan?.goal ?? "",
       recent: this.history.slice(-3),
       fromOther: this.inbox.map((m) => `${m.name}: ${m.said}`),
+      // Measured outcomes, not the model's recollection of them.
+      lessons: this.lessons(),
+      voiceRecord: this.voiceRecord(),
+      // The conversation with you so far, so "why did you do that?" refers to
+      // something. Without it every exchange started from nothing and the
+      // creature could not be asked a follow-up, held to what it had just
+      // promised, or corrected — which is most of what talking to something is.
+      chat: (c.chat || []).slice(-6).map((t) => `${t.who}: ${t.text}`),
     }, undefined, c.name);          // its own throttle lane
     this.thinking = false;
 
@@ -152,6 +302,10 @@ export class Planner {
       if (d.quota || d.error) logEvent("error", `planner: ${this.status}`);
       return;
     }
+    // Judge the plan that is ending BEFORE it is overwritten — this is the only
+    // moment both the old plan and the current world exist together.
+    this.settle(c);
+
     this.lastSig = sig;
     this.heardSince = null;
     c.pendingFirsts = [];           // consumed; they only happen once
@@ -169,6 +323,14 @@ export class Planner {
       invented: GOALS.includes(p.goal) ? null : p.goal,
     };
     this.planAt = performance.now();
+    // Open the books on this one. `fromVoice` is set from whether an
+    // instruction was outstanding when the decision was taken — it is
+    // deliberately not "did it do what I asked", because a creature that
+    // reconsiders after hearing you was still influenced by you, and crediting
+    // only literal compliance would score the wrong thing.
+    this.before = this.snapshot(c);
+    this.startedAt = this.planAt;
+    this.fromVoice = !!said;
     // Record what it chose and the state it chose it in, so next time it can
     // see whether that worked.
     this.history.push({

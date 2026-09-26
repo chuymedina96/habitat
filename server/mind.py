@@ -182,6 +182,8 @@ Hard rules:
 - When the words WERE recognised, say so plainly and act on it. "Sound says come, I go."
 - Plain words, short sentences. Not a philosopher, but not a nature documentary either — a creature with something it is trying to do.
 - Reply in the SAME LANGUAGE the human used.
+- You may be given the CONVERSATION so far. It is the same exchange continuing, not a new one. If they asked a follow-up — "why?", "and now?", "did it work?" — it is about what YOU just said, so answer that rather than starting over. If you said you would do something, you can be asked about it.
+- Do not reintroduce yourself or re-describe your situation from scratch when the conversation is already running. Nobody does that, and it was what made this feel like a machine being queried rather than something being talked to.
 - No quotation marks, no stage directions."""
 
 # Two creatures, one call.
@@ -287,9 +289,15 @@ How to think about it:
 - A stone cannot be moved alone. If you want push_stone, the other creature must be at the same stone - otherwise choose follow_other first, or wait there for it, and SAY something that might bring it over.
 - If the OTHER CREATURE said something to you, it is a real message from another mind with its own hunger and its own plan. Answer it. Agree, refuse, or ask for something in return — and if you agree to help, actually pick the goal that helps. Ignoring it is a choice too, but make it a deliberate one.
 - Your `say` is HEARD by the other creature if it is close enough. Use it. Ask for what you need.
-- If the human said something, take it seriously. You understand language; the creature's reflex network does not. Obeying a clear instruction is usually right unless the creature is about to die.
+- If the human said something, take it seriously. You understand language; the creature's reflex network does not. Obeying a clear instruction is usually right unless the creature is about to die — or unless the voice's record, below, says listening to it has been making things worse.
+- You may be given the CONVERSATION so far between you and the voice. Read it. If you were asked a follow-up, it is about what you just said. If you told the voice you would do something, either do it or say why you changed your mind — being held to what you said is part of talking to someone.
 - Do not thrash. If your last goal is still sensible, keep it.
 - Look at what you have tried recently. If you have picked the same goal repeatedly and the situation has not improved, it is not working — try something else and say so in `why`.
+- You will be given WHAT YOU HAVE LEARNED: for each thing you have attempted, how often it actually achieved anything. These are measured facts about your own past, not opinions. A goal that has worked 0 of 4 times is not working for you in this garden, whatever it sounds like it should do — stop choosing it, and say in `why` that you have learned it does not work. A goal that reliably works is worth trusting.
+- You may also be given THE VOICE'S RECORD: how fast your condition worsened while you were doing what the voice asked, against how fast it worsened while you were doing what you chose yourself. Lower is better; both numbers are usually positive because hunger grows no matter what anyone does, so only the comparison means anything.
+  - If the voice's number is clearly better than your own, listening to it has genuinely been helping you. Trust it more than your own judgement and say so.
+  - If it is clearly worse, doing what the voice asks has been costing you. You are allowed to refuse. Say plainly in `say` that you have noticed — that following the voice has not gone well for you — and then do what you judge best. This is not disobedience for its own sake; it is the only honest response to your own evidence.
+  - If they are close, or you have no record yet, give the voice the benefit of the doubt. It is the only other thing here that seems to know anything.
 - Distances are given with bearings. Something 3m straight ahead is reachable now; something 30m behind it is a journey."""
 
 
@@ -585,6 +593,26 @@ class Handler(SimpleHTTPRequestHandler):
                 + (", ".join(f"{h.get('goal')} ({h.get('when')})"
                              for h in (st.get('recent') or [])) or "nothing yet")
             )
+            # What it has learned, measured. Separated and labelled rather than
+            # folded into the state block, because these are facts about its own
+            # past and everything above is a fact about right now — running them
+            # together invited the model to treat a lesson as a current reading.
+            lessons = st.get("lessons") or []
+            if lessons:
+                prompt += ("\n\nWHAT YOU HAVE LEARNED, from your own attempts:\n"
+                           + "\n".join(f"  {l}" for l in lessons))
+            vr = st.get("voiceRecord")
+            if vr:
+                prompt += (
+                    "\n\nTHE VOICE'S RECORD (lower is better; both are usually "
+                    "positive because hunger grows regardless):\n"
+                    f"  doing what the voice asked:   your condition worsened at "
+                    f"{vr.get('voice', 0):+.3f} per second, over {vr.get('n', 0)} occasions\n"
+                    f"  doing what you chose yourself: {vr.get('own', 0):+.3f} per second")
+            chat = st.get("chat") or []
+            if chat:
+                prompt += ("\n\nTHE CONVERSATION SO FAR between you and the voice:\n"
+                           + "\n".join(f"  {t}" for t in chat))
             # The creature's own eye, as an image, when the browser sends one.
             # "detail: low" keeps it around 85 tokens — a 160x120 frame carries
             # plenty for deciding where to walk, and full detail would cost more
@@ -684,6 +712,12 @@ class Handler(SimpleHTTPRequestHandler):
                 f"  why: {st.get('why') or '-'}\n"
                 f"  what it tried recently: {st.get('recent') or 'nothing yet'}"
             )
+            chat = st.get("chat") or []
+            if chat:
+                prompt = ("THE CONVERSATION SO FAR (oldest first; the newest "
+                          "thing said is the one you are answering):\n"
+                          + "\n".join(f"  {t}" for t in chat)
+                          + "\n\n" + prompt)
             try:
                 return self._send(200, {"text": self._gemini(CONVERSE_SYSTEM, prompt),
                                         "prompt": prompt})

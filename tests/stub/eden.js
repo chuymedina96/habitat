@@ -958,6 +958,29 @@ let muted = false;             // B — silence everything, replies included
 
 let reply = "", replyBusy = false, replyAt = 0;
 
+// ── it remembers what you said ────────────────────────────────────────────
+//
+// Every exchange used to start from nothing. The creature was handed the phrase
+// and its current state, answered, and forgot — so "why did you do that?" had
+// no referent, "no, the other way" corrected nothing, and you could not hold it
+// to something it had said ten seconds earlier. That is a query interface, not a
+// conversation, and it was the main reason talking to them felt like operating a
+// vending machine.
+//
+// The transcript lives on the CREATURE rather than in a module global, for two
+// reasons. Each one is a separate correspondent — what you told Adam is not
+// something Eve heard — and it has to survive the planner being switched off,
+// which a planner-owned transcript would not.
+//
+// Six turns, bounded. Long enough for a follow-up and a correction, short enough
+// that it costs nothing and cannot slowly become the whole prompt.
+const CHAT_KEEP = 6;
+function remember(c, who, text) {
+  if (!text) return;
+  (c.chat ||= []).push({ who, text });
+  while (c.chat.length > CHAT_KEEP * 2) c.chat.shift();
+}
+
 let replySeq = 0;
 async function converse(said, c, signal) {
   // Used to drop anything said while a reply was in flight, so talking twice in
@@ -973,6 +996,11 @@ async function converse(said, c, signal) {
   // Give it what it is actually trying to do. Without this the reply could only
   // ever be about the scenery, because the scenery was all it was told.
   const mine = isPlanned(c) ? plannerFor(c)?.plan : null;
+  // The transcript is read BEFORE this turn is added to it, so the creature
+  // sees what was said up to now rather than the question it is answering
+  // appearing twice.
+  const before = (c.chat || []).slice(-6).map((t) => `${t.who}: ${t.text}`);
+  remember(c, "you", said);
   const d = await ask("converse", {
     said, signal,
     hunger: c.hunger, thirst: c.thirst, view: viewSummary(),
@@ -981,10 +1009,12 @@ async function converse(said, c, signal) {
     goal: mine?.goal || "", why: mine?.why || "",
     recent: isPlanned(c)
       ? (plannerFor(c)?.history ?? []).slice(-3).map((h) => h.goal).join(" → ") : "",
+    chat: before,
   });
   if (seq !== replySeq) return;            // superseded by something newer
   reply = !d ? (mindStatusLine() || "…")
         : d.text || mindStatusLine() || "…";
+  if (d?.text) remember(c, c.name, d.text);
   replyAt = performance.now();
   if (!muted && d?.text) sayOutLoud(d.text, c);
   replyBusy = false;
@@ -2588,6 +2618,40 @@ function updateHud(c, fwd, turn, eat) {
           : `\nthe net agrees with the planner ${(agree * 100).toFixed(0)}%`
             + ` after ${taught.toLocaleString()} lessons`)
       + (recent ? `\n${recent}` : "");
+  }
+
+  // ── is the voice worth listening to? ───────────────────────────────────
+  //
+  // The result of the experiment, on screen, where it can contradict me. Until
+  // now the creature obeyed because the prompt told it to, so its obedience was
+  // evidence of nothing — I had written the conclusion in and was reading it
+  // back out. These two numbers are measured the same way over the same kind of
+  // interval, and whichever is lower is lower.
+  //
+  // Both creatures are shown, because they are separate correspondents keeping
+  // separate books and may well disagree about you.
+  const vc = document.getElementById("voicerec");
+  if (vc) {
+    const lines = [];
+    for (const c of crew) {
+      const r = plannerFor(c)?.voiceRecord();
+      if (!r) continue;
+      // Lower drift is better, so the voice wins when its number is smaller.
+      const gap = r.own - r.voice;
+      const verdict = Math.abs(gap) < 0.004 ? "no clear difference"
+                    : gap > 0 ? "listening to you has helped"
+                              : "listening to you has cost it";
+      lines.push(`${c.name}: you ${r.voice >= 0 ? "+" : ""}${r.voice.toFixed(3)}/s`
+               + `  ·  itself ${r.own >= 0 ? "+" : ""}${r.own.toFixed(3)}/s`
+               + `  →  ${verdict}`);
+    }
+    const lessons = crew.flatMap((c) => {
+      const l = plannerFor(c)?.lessons() ?? [];
+      return l.length ? [`${c.name} has learned: ${l.join(", ")}`] : [];
+    });
+    vc.textContent = lines.length || lessons.length
+      ? [...lines, ...lessons].join("\n")
+      : "tell them to do things, and this will say whether it helped";
   }
 
   const rp = document.getElementById("reply");
