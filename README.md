@@ -91,6 +91,43 @@ don't. Nothing here is a claim about the story.
 
 ---
 
+## Running it on a server
+
+One process, one port. `server/mind.py` serves `web/` *and* the API, which is
+the only shape that works on a platform: a dyno is given exactly one port and it
+is assigned at boot, so a second server on a hardcoded port cannot be reached.
+The client asks the origin it was served from.
+
+```bash
+heroku create your-app
+heroku config:set -a your-app \
+  MIND_BASE_URL=https://api.openai.com/v1 \
+  MIND_API_KEY=sk-... \
+  MIND_DAILY_CAP=1500
+git push heroku main
+```
+
+`requirements.txt` is empty on purpose — the web build is pure standard library,
+so there is nothing to install and nothing to break a deploy. The file still has
+to exist, because it is what identifies this as a Python app.
+
+**`MIND_DAILY_CAP` is the limit that matters.** Every other throttle here is
+per-browser: the client's timers, its cache, its request coalescing. None of that
+survives a stranger with devtools open, and the bill is yours. The cap is a hard
+count of upstream calls per day, enforced in the server, surfaced to the page as
+the same "quota spent" state the UI already explains. It is blunt on purpose —
+being fair between visitors would need accounts, and what is being protected is
+a spending limit rather than something anyone has a claim on.
+
+Local development is the same command, so there is no configuration that exists
+only in production:
+
+```bash
+MIND_API_KEY=sk-... MIND_BASE_URL=https://api.openai.com/v1 ./run.sh
+```
+
+---
+
 ## Status — v1
 
 Working: world, ray vision, brains, needs, death, neuroevolution with elitism,

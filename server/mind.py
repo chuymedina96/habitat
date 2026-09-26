@@ -503,7 +503,13 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         if not KEY:
-            return self._send(503, {"error": "GEMINI_API_KEY not set"})
+            # Naming only GEMINI_API_KEY was wrong on any deploy pointed at
+            # OpenAI: the operator sets MIND_API_KEY, the server says the Gemini
+            # variable is missing, and the variable it names is one they
+            # correctly did not set.
+            return self._send(503, {"error": "no API key set on the server "
+                                    "(MIND_API_KEY, OPENAI_API_KEY or "
+                                    "GEMINI_API_KEY)"})
 
         if self.path.rstrip("/") == "/talk":
             n = int(self.headers.get("Content-Length", 0))
@@ -755,8 +761,12 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"eden on http://{'127.0.0.1' if HOST == '0.0.0.0' else HOST}:{PORT}",
-          flush=True)
+    # In a container the port is ephemeral and 127.0.0.1 is unreachable from
+    # outside it, so printing a localhost URL there is actively misleading —
+    # it looks like an address to try, and it is not one.
+    where = (f"port {PORT}, behind whatever the platform routes to it"
+             if HOST == "0.0.0.0" else f"http://{HOST}:{PORT}")
+    print(f"eden on {where}", flush=True)
     print(f"  serving   {WEB}", flush=True)
     print(f"  provider  {URL}", flush=True)
     print(f"  model     {MODEL}   (interpret / narrate / talk)", flush=True)

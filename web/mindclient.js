@@ -144,7 +144,14 @@ export async function ask(kind, payload, cacheKey, lane = "") {
 
 /** One line explaining the current silence, or "" when things are fine. */
 export function mindStatusLine() {
-  if (mindState.offline) return "mind server not running — python3 server/mind.py";
+  // The advice has to match where this is running. "start the server" is
+  // useless to a visitor on a deployed URL who cannot start anything, and it
+  // reads as the page blaming them for it.
+  if (mindState.offline) {
+    return BASE === "" && !/^(localhost|127\.)/.test(location.hostname)
+      ? "the server is not answering — it may be waking up, try again in a moment"
+      : "mind server not running — python3 server/mind.py";
+  }
   if (mindState.quota) return "the AI's quota is used up — add credits to keep talking";
   if (mindState.busy) return "the translator is busy — try again in a moment";
   if (mindState.lastError) return mindState.lastError;
