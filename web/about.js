@@ -18,14 +18,56 @@
 const SEEN_KEY = "eden.explained";
 
 const CSS = `
-#about-back { position:fixed; inset:0; z-index:100; display:none;
-  background:rgba(4,7,6,.72); backdrop-filter:blur(6px);
+/* Animated with visibility + opacity rather than display, because display is not
+   an animatable property — toggling it means the transition never runs at all,
+   which is the usual reason a modal "has a fade" that nobody has ever seen.
+   visibility IS transitionable in the sense that matters: it flips at the END of
+   the out transition, so the panel stays clickable while it fades and stops
+   existing for the pointer once it is gone. */
+#about-back { position:fixed; inset:0; z-index:100;
+  visibility:hidden; opacity:0;
+  background:rgba(4,7,6,0); backdrop-filter:blur(0px);
   padding:max(env(safe-area-inset-top,0px),24px) 20px 24px;
-  overflow-y:auto; overscroll-behavior:contain; }
-#about-back.open { display:block; }
+  overflow-y:auto; overscroll-behavior:contain;
+  transition:opacity .28s ease, background .34s ease,
+             backdrop-filter .34s ease, visibility 0s linear .28s; }
+#about-back.open { visibility:visible; opacity:1;
+  background:rgba(4,7,6,.74); backdrop-filter:blur(7px);
+  transition:opacity .22s ease, background .3s ease,
+             backdrop-filter .3s ease, visibility 0s; }
+
 #about { max-width:760px; margin:0 auto; background:#0e1512;
   border:1px solid #24322a; border-radius:16px; color:#dfe8e2;
-  box-shadow:0 24px 80px rgba(0,0,0,.6); overflow:hidden; }
+  box-shadow:0 24px 80px rgba(0,0,0,.6); overflow:hidden;
+  /* Rises and settles. The slight scale is what separates "a thing arrived" from
+     "a thing was switched on", and 0.97 is small enough not to read as a zoom. */
+  transform:translateY(14px) scale(.985); opacity:.4;
+  transition:transform .34s cubic-bezier(.16,.84,.34,1), opacity .26s ease; }
+#about-back.open #about { transform:none; opacity:1; }
+
+/* Sections arrive just behind the panel, so the eye lands on the headline first
+   and the body assembles under it. Six steps is enough to read as motion and few
+   enough that the last one is not a wait. */
+#about section { opacity:0; transform:translateY(9px);
+  transition:opacity .3s ease, transform .3s ease; }
+#about-back.open section { opacity:1; transform:none; }
+#about-back.open section:nth-of-type(1) { transition-delay:.06s; }
+#about-back.open section:nth-of-type(2) { transition-delay:.10s; }
+#about-back.open section:nth-of-type(3) { transition-delay:.14s; }
+#about-back.open section:nth-of-type(4) { transition-delay:.18s; }
+#about-back.open section:nth-of-type(5) { transition-delay:.22s; }
+#about-back.open section:nth-of-type(6) { transition-delay:.26s; }
+#about-back.open section:nth-of-type(7) { transition-delay:.30s; }
+#about-back.open section:nth-of-type(8) { transition-delay:.33s; }
+#about-back.open section:nth-of-type(n+9) { transition-delay:.36s; }
+
+/* Anyone who has asked not to be animated has asked for a reason, and a modal
+   that ignores it can cause real harm to people with vestibular disorders. */
+@media (prefers-reduced-motion: reduce) {
+  #about-back, #about, #about section {
+    transition-duration:.01ms !important; transition-delay:0s !important;
+    transform:none !important; }
+}
 #about header { padding:26px 30px 20px; border-bottom:1px solid #1c2720;
   background:linear-gradient(160deg,#152019,#0e1512); position:relative; }
 #about h1 { font-size:13px; letter-spacing:4px; color:#7f9d88; font-weight:800;
@@ -39,7 +81,8 @@ const CSS = `
   color:#9db0a4; font-size:17px; line-height:1; cursor:pointer; }
 #about-x:hover { background:#1d2a22; color:#dfe8e2; }
 #about .body { padding:8px 30px 30px; }
-#about section { padding:22px 0 4px; border-bottom:1px solid #18221c; }
+#about section { padding:22px 0 4px; border-bottom:1px solid #18221c;
+  will-change:opacity, transform; }
 #about section:last-of-type { border-bottom:none; }
 #about h2 { font-size:10.5px; letter-spacing:1.8px; text-transform:uppercase;
   color:#6d8074; font-weight:800; margin-bottom:12px; }
@@ -48,6 +91,9 @@ const CSS = `
 #about b { color:#eef5f0; font-weight:650; }
 #about .hi { color:#c47fb4; font-weight:650; }        /* the language model */
 #about .net { color:#7fc4a9; font-weight:650; }       /* the small networks */
+#about kbd { font-family:inherit; font-size:11.5px; font-weight:700;
+  background:#1a241e; border:1px solid #2c3a32; border-bottom-width:2px;
+  border-radius:5px; padding:2px 6px; color:#cfe0d4; white-space:nowrap; }
 #about code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
   font-size:12.5px; background:#16201a; border:1px solid #23302a;
   border-radius:5px; padding:1px 6px; color:#b6cabd; }
@@ -84,6 +130,39 @@ const CSS = `
 #about .note { font-size:13px; line-height:1.62; color:#9db0a4;
   border-left:2px solid #3b5a45; padding:2px 0 2px 14px; margin:14px 0 4px;
   max-width:64ch; }
+/* A worked example, stepped. This is the thing that makes the architecture land:
+   one real decision, start to finish, with the numbers that caused it. */
+#about .walk { margin:6px 0 14px; border:1px solid #23302a; border-radius:11px;
+  overflow:hidden; background:#101813; }
+#about .walk .step { display:grid; grid-template-columns:26px 1fr; gap:12px;
+  padding:12px 15px; border-bottom:1px solid #1a241e; font-size:13px;
+  line-height:1.58; color:#b8c8bd; }
+#about .walk .step:last-child { border-bottom:none; }
+#about .walk .n { width:22px; height:22px; border-radius:50%; font-size:11px;
+  font-weight:800; display:grid; place-items:center; background:#1d2a22;
+  color:#8fa896; margin-top:1px; }
+#about .walk .step.gpt { background:#150f1a; }
+#about .walk .step.gpt .n { background:#33234012; background:#33203d; color:#c99fd6; }
+#about .walk .step.net { background:#0f1a15; }
+#about .walk .step.net .n { background:#1b3327; color:#87c79c; }
+#about .walk em { color:#dfe8e2; font-style:normal; font-weight:600; }
+
+/* An everyday parallel, set apart so it never reads as a claim about the code. */
+#about .like { font-size:13px; line-height:1.62; color:#94a89c;
+  background:#121b16; border:1px solid #1f2b24; border-radius:9px;
+  padding:11px 14px; margin:4px 0 14px; max-width:64ch; }
+#about .like b { color:#bdcdc2; }
+
+#about .try { counter-reset:t; }
+#about .try .t { display:grid; grid-template-columns:auto 1fr; gap:13px;
+  padding:11px 0; border-bottom:1px solid #18221c; align-items:baseline; }
+#about .try .t:last-child { border-bottom:none; }
+#about .try .t > kbd { font-family:inherit; font-size:11.5px; font-weight:700;
+  background:#1a241e; border:1px solid #2c3a32; border-bottom-width:2px;
+  border-radius:5px; padding:4px 8px; color:#cfe0d4; white-space:nowrap; }
+#about .try .t div { font-size:13.5px; line-height:1.6; color:#b8c8bd; }
+#about .try .t b { display:block; color:#eef5f0; margin-bottom:2px; }
+
 #about footer { padding:18px 30px 26px; border-top:1px solid #1c2720;
   background:#0b120f; display:flex; gap:12px; align-items:center;
   flex-wrap:wrap; }
@@ -116,13 +195,27 @@ const HTML = `
     <h1>E D E N</h1>
     <div class="tag">Two creatures with neural networks for brains, in a garden,
       working out where they are.</div>
-    <div class="sub">Built to show what a neural network actually is — not as a
-      metaphor, but as numbers you can watch change while something moves around
-      because of them. Every panel below the garden is read off the live
-      simulation.</div>
+    <div class="sub">Everything below the garden is read off the live simulation.
+      Nothing is a mock-up, and nothing is a recording. When a creature turns, you
+      can point at the number that made it turn.</div>
   </header>
 
   <div class="body">
+
+  <section>
+    <h2>Start here</h2>
+    <p>Two creatures live in this garden. Neither was programmed with what to do.
+      Each has to find food and water or it dies, and each has a small
+      <b>neural network</b> for a brain — which in practice means a few thousand
+      numbers that turn what its eyes see into how its legs move.</p>
+    <p>They were told exactly one thing, and nothing else: <b>eat from any tree
+      here, except the one in the middle.</b></p>
+    <div class="like">A neural network is not a brain and not a program. It is
+      closer to <b>a very large volume knob with 28,700 dials on it.</b> Light
+      goes in one end, movement comes out the other, and learning means
+      <b>nudging the dials</b> until useful things happen. The
+      <b>Mind</b> panel is those dials, live — bright where signal is flowing.</div>
+  </section>
 
   <section>
     <h2>Two kinds of mind, in one body</h2>
@@ -152,6 +245,11 @@ const HTML = `
           not GPT is running</b>.</div>
       </div>
     </div>
+    <div class="like">This split is the one your own head runs on every time you
+      drive. <b>Deciding to go to the shop</b> is slow, deliberate and
+      occasional — that is GPT. <b>Staying in your lane</b> is fast, automatic
+      and constant, and you are not really thinking about it — that is the small
+      network. Neither could do the other's job well.</div>
     <p>The steering between the two is deliberately stupid: turn toward the
       target, walk at it. All the intelligence sits in <i>choosing</i> the
       target, and putting any of it into the steering would blur the line the
@@ -160,6 +258,34 @@ const HTML = `
       creatures keep going on 28,700 parameters alone, indefinitely, for free.
       Watching them build a shelter and then watching them stop is the most
       honest demonstration here.</div>
+  </section>
+
+  <section>
+    <h2>One decision, start to finish</h2>
+    <p>This is what happens in a single cycle, and every step of it is visible in
+      a panel while it runs:</p>
+    <div class="walk">
+      <div class="step"><span class="n">1</span><div>Adam's hunger reaches
+        <em>0.81</em>. You can watch that bar fill.</div></div>
+      <div class="step"><span class="n">2</span><div>His eye renders the garden at
+        <em>24×18 pixels</em> — genuinely all he can see. There is a red smear on
+        the left. <em>See it in the <b>What it sees</b> panel.</em></div></div>
+      <div class="step gpt"><span class="n">3</span><div>That image and those
+        numbers go to <em>GPT</em>, which answers:
+        <em>goal: eat · why: "hunger 0.81, fruit 4m to the left"</em>.</div></div>
+      <div class="step"><span class="n">4</span><div>The steering turns him left
+        and walks. Nothing clever — just "face the target".</div></div>
+      <div class="step net"><span class="n">5</span><div>Meanwhile the
+        <em>small network</em> read the same frame and wanted to turn
+        <em>right</em>. It was wrong, it is told so, and its dials move a
+        fraction toward the answer. <em>That is the only real learning signal
+        it ever gets.</em></div></div>
+      <div class="step"><span class="n">6</span><div>He eats. Hunger drops to
+        <em>0.12</em>. The goal is scored <em>worked</em>, and
+        <code>eat: worked 5 of 5 times</code> goes into what he has learned.</div></div>
+    </div>
+    <p>Do that a few thousand times and the small network starts guessing right
+      before it is told. That number is on screen too.</p>
   </section>
 
   <section>
@@ -194,12 +320,26 @@ const HTML = `
       <b>What it says</b> panel <i>measures</i> what each one correlates with
       after the fact — so if a word appears there, it was discovered, never
       assigned.</p>
+    <div class="like">Think of how you would work out what a bird's call means.
+      You would not be told — you would <b>notice that it always happens near the
+      nest</b>, and conclude. That is literally what the
+      <b>What it says</b> panel does: it correlates each unit against what was
+      happening, and prints the best match plus how strong the correlation is. A
+      weak number there means <b>we genuinely do not know yet</b>, and it says so
+      rather than guessing.</div>
     <p><b>To you, barely.</b> The network has exactly 7 word channels —
       come, stop, eat, follow, no, good, don't. Speak in any language and a
       language model maps what you said onto one of those seven. It arrives as
       <b>input neurons, never as a command</b>: if saying "come" moved the
       creature, your voice would be a remote control and would prove nothing.
       Obedience has to be learned, and you can watch it fail first.</p>
+    <div class="like">Exactly like training a dog. Saying <b>"sit"</b> does not
+      operate the dog — it is a noise that means nothing until the dog has
+      connected it to something. Say <b>come</b> here and the creature will
+      probably ignore you. Say it, then reward what follows, and watch the
+      <b>obedience</b> percentage climb from roughly chance. If it never climbs,
+      that is a real result about how much a 28,700-parameter network can learn
+      from a voice — and it would be reported as one.</div>
     <p><b>To the planner, fully.</b> <span class="hi">GPT</span> understands
       anything you type. "Go stand by the water and wait" needs no training at
       all — which is exactly the gap between the two layers, made visible.</p>
@@ -232,8 +372,9 @@ const HTML = `
       <tr><td>The mind</td><td>the network thinking. Edges show
         <b>contribution</b> — weight × activation — not wiring, so a connection
         is only bright when signal is genuinely arriving down it</td></tr>
-      <tr><td>What it knows</td><td>linear probes on the hidden layer: whether
-        the concepts are recoverable from its 32 units. Measured</td></tr>
+      <tr><td>What it knows</td><td>can "food is nearby" be read back out of its
+        32 hidden units by a simple test? If yes, the network has represented it
+        somewhere, even though nobody put it there. Measured, not assumed</td></tr>
       <tr><td>What it says</td><td>its 8 signal units, and what each was found to
         correlate with. Discovered, not assigned</td></tr>
       <tr><td>GPT is deciding</td><td>the current goal, the sentence spoken aloud,
@@ -245,8 +386,28 @@ const HTML = `
     </table>
   </section>
 
+  <section class="try">
+    <h2>Try these four things, in this order</h2>
+    <div class="t"><kbd>1</kbd><div><b>Type "go stand by the water and wait"</b>
+      It will do it. Nothing was trained for that sentence — the planner simply
+      understands language. Now type the same thing and watch the
+      <b>7 signal channels</b>: the small network got almost nothing from it.
+      That gap between the two layers is the whole design.</div></div>
+    <div class="t"><kbd>2</kbd><div><b>Ask "why did you do that?"</b>
+      It remembers the last few turns of your conversation, so it will answer
+      about the thing it actually just did — and you can argue with it.</div></div>
+    <div class="t"><kbd>3</kbd><div><b>Send them on a pointless errand, twice</b>
+      Then read <b>Is your voice worth listening to?</b> It is measuring whether
+      your instructions leave them better off than their own choices do. Waste
+      their time and they are told they may refuse you.</div></div>
+    <div class="t"><kbd>4</kbd><div><b>Press <kbd>O</kbd></b>
+      GPT switches off. The creatures carry on with nothing but their own
+      networks, free, forever. Watching them build a shelter and then watching
+      them stop is the most honest thing here.</div></div>
+  </section>
+
   <section>
-    <h2>Getting your hands in</h2>
+    <h2>Every key</h2>
     <div class="keys">
       <kbd>type below</kbd><span>say anything to whichever creature is in focus —
         it answers, and it remembers the conversation</span>
@@ -280,7 +441,7 @@ const HTML = `
 
   <footer>
     <button id="about-go">Start watching</button>
-    <span class="hint">reopen any time with <kbd style="font-family:inherit">?</kbd>
+    <span class="hint">reopen any time with <kbd>?</kbd>
       — or the <b>about</b> button on a phone</span>
   </footer>
 </div>
@@ -294,6 +455,10 @@ export class About {
 
     this.back = document.createElement("div");
     this.back.id = "about-back";
+    this.back.tabIndex = -1;
+    this.back.setAttribute("role", "dialog");
+    this.back.setAttribute("aria-modal", "true");
+    this.back.setAttribute("aria-label", "What Eden is and how it works");
     this.back.innerHTML = HTML;
     document.body.appendChild(this.back);
 
@@ -320,8 +485,20 @@ export class About {
   isOpen() { return this.back.classList.contains("open"); }
 
   open() {
-    this.back.classList.add("open");
     this.back.scrollTop = 0;
+    // Force a style flush before the class lands.
+    //
+    // On the first open the element was appended microseconds ago, so the browser
+    // has not yet computed its closed state — it batches the initial styles and
+    // the .open class into one recalculation, sees no change to animate, and
+    // snaps. Reading a layout property makes it commit the closed state first, so
+    // there is something to transition FROM. This is the usual reason a modal
+    // "has an animation" that nobody has ever actually seen.
+    void this.back.offsetHeight;
+    this.back.classList.add("open");
+    // The panel scrolls, so the keyboard has to be able to reach it without the
+    // reader first hunting for something to click.
+    requestAnimationFrame(() => this.back.focus?.());
   }
 
   close() {

@@ -18,6 +18,7 @@ const el = () => ({
   // localStorage is empty here, so add/contains run on every test pass.
   classList:{ toggle(){}, add(){}, remove(){}, contains: () => false },
   setAttribute(){}, getAttribute: () => null, scrollTop:0, dataset:{},
+  focus(){}, offsetHeight:100, tabIndex:-1,
   hidden:false, offsetWidth:560, clientWidth:560, clientHeight:176,
   style:{}, textContent:"", innerHTML:"", children:[],
   querySelector: () => el(), width:0, height:0,

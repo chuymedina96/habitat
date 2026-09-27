@@ -64,10 +64,13 @@ HOST = os.environ.get("HOST", "0.0.0.0" if os.environ.get("PORT") else "127.0.0.
 KEY = (os.environ.get("MIND_API_KEY")
        or os.environ.get("OPENAI_API_KEY")
        or os.environ.get("GEMINI_API_KEY", ""))
-BASE = os.environ.get(
-    "MIND_BASE_URL",
-    "https://generativelanguage.googleapis.com/v1beta/openai",
-).rstrip("/")
+# `or`, not a get() default: a variable SET TO EMPTY is not an unset variable,
+# and os.environ.get returns "" for it, which would leave the server posting to
+# "/chat/completions" with no host and failing in a way that names nothing.
+# Platforms produce empty config vars easily — unsetting through a dashboard, or
+# a blank line in an env file.
+BASE = (os.environ.get("MIND_BASE_URL")
+        or "https://generativelanguage.googleapis.com/v1beta/openai").rstrip("/")
 # A base URL is what every other tool asks for, but a few people paste the full
 # completions path. Accept either rather than failing with a 404 they cannot
 # read.
@@ -91,6 +94,50 @@ MODEL = os.environ.get("MIND_MODEL", DEFAULT_MODEL)
 PLAN_MODEL = os.environ.get(
     "MIND_PLAN_MODEL",
     "gpt-6-astra" if "openai.com" in BASE else "gemini-3.1-flash-lite")
+
+# ── the key and the URL have to agree ──────────────────────────────────────
+#
+# A key is read from any of three variables and a base URL from a fourth, and
+# nothing checked that the pair made sense. Set a Gemini key while the URL points
+# at OpenAI and everything looks configured: the server starts, reports a key is
+# present, and every single call comes back "HTTP Error 400: Bad Request" — which
+# says nothing about the actual mistake and sends you looking at your key, your
+# quota and your billing before your URL.
+#
+# Both providers' keys are recognisable on sight, so the mismatch is detectable
+# at startup, before a single token is spent.
+GEMINI_HOST = "generativelanguage.googleapis.com"
+
+
+def key_provider(key):
+    """Which provider this key belongs to, by shape. None when unrecognisable."""
+    if key.startswith("sk-"):
+        return "openai"
+    if key.startswith("AIza"):
+        return "gemini"
+    return None
+
+
+def config_problem():
+    """A sentence naming the misconfiguration, or "" when the pair is coherent."""
+    if not KEY:
+        # Name the variable that matches the URL actually in use, rather than
+        # listing all three and leaving the reader to guess which one is theirs.
+        want = ("GEMINI_API_KEY" if GEMINI_HOST in BASE
+                else "MIND_API_KEY" if "openai.com" not in BASE
+                else "MIND_API_KEY (or OPENAI_API_KEY)")
+        return (f"no API key set. This server is pointed at {BASE} — "
+                f"set {want}.")
+    who = key_provider(KEY)
+    if who == "gemini" and "openai.com" in BASE:
+        return ("that looks like a Google AI key (AIza…) but MIND_BASE_URL "
+                "points at OpenAI, which will reject it. Unset MIND_BASE_URL to "
+                "use Gemini.")
+    if who == "openai" and GEMINI_HOST in BASE:
+        return ("that looks like an OpenAI key (sk-…) but this server is "
+                "pointed at Google, which will reject it. Set "
+                "MIND_BASE_URL=https://api.openai.com/v1")
+    return ""
 
 # The instruction that keeps this honest. The model is TRANSLATING a readout,
 # not being the creature — and it is told the creature has no language, so it
@@ -590,14 +637,11 @@ class Handler(SimpleHTTPRequestHandler):
         raise RateLimited() from last
 
     def do_POST(self):
-        if not KEY:
-            # Naming only GEMINI_API_KEY was wrong on any deploy pointed at
-            # OpenAI: the operator sets MIND_API_KEY, the server says the Gemini
-            # variable is missing, and the variable it names is one they
-            # correctly did not set.
-            return self._send(503, {"error": "no API key set on the server "
-                                    "(MIND_API_KEY, OPENAI_API_KEY or "
-                                    "GEMINI_API_KEY)"})
+        # A misconfigured pair is refused here rather than upstream, because
+        # upstream's answer is a 400 with no clue in it.
+        problem = config_problem()
+        if problem:
+            return self._send(503, {"error": problem})
 
         if self.path.rstrip("/") == "/talk":
             n = int(self.headers.get("Content-Length", 0))
@@ -885,7 +929,14 @@ if __name__ == "__main__":
     print(f"  provider  {URL}", flush=True)
     print(f"  model     {MODEL}   (interpret / narrate / talk)", flush=True)
     print(f"  planner   {PLAN_MODEL}   (decides what they do)", flush=True)
-    print(f"  key       {'set (' + KEY[:6] + '…)' if KEY else 'MISSING'}", flush=True)
+    print(f"  key       {'set (' + KEY[:6] + '…)' if KEY else 'MISSING'}"
+          + (f"  [{key_provider(KEY) or 'unrecognised shape'}]" if KEY else ""),
+          flush=True)
+    _problem = config_problem()
+    if _problem:
+        # Two blank lines and the word twice, because this is the one message
+        # that decides whether anything here works at all.
+        print(f"\n  !! MISCONFIGURED: {_problem}\n", flush=True)
     print(f"  budget    {DAILY_CAP} calls or {DAILY_TOKENS:,} tokens per day",
           flush=True)
     print("  usage     GET /usage   (real numbers from the provider)", flush=True)
