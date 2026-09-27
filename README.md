@@ -221,6 +221,45 @@ a fraction of the cost.
 `GET /usage` returns the provider's own accounting, and the HUD shows it live.
 Every cost number here is an estimate; that endpoint is not.
 
+Measured on the deployed app, with `gpt-6-astra` planning:
+
+| | |
+|---|---|
+| one plan call | ~2,050 input / ~50 output tokens |
+| **cached share of input** | **68–91%** |
+| 20 simultaneous page loads | all 200, median 0.99s |
+| 6 simultaneous plan calls | all served, median 3.0s |
+
+The cached figure is the one that matters and it is why this is affordable:
+`PLAN_SYSTEM` is a static ~2,000-token prefix on every planning call, and the
+provider is serving nearly all of it from cache.
+
+**Counters are in-process and reset when the dyno restarts** — on deploy, and once
+a day on Heroku's own cycle. They answer "what is this costing me right now",
+which is the question worth answering cheaply; a month-to-date total belongs on
+the provider's billing page, which is authoritative in a way a process in memory
+can never be.
+
+### More than one visitor
+
+Each visitor runs their own garden in their own browser, so **rendering does not
+share anything** — twenty people is twenty independent simulations and the server
+only hands out static files.
+
+What *is* shared is the API key, and cost scales linearly with however many people
+have the page open. Two limits keep that from being one person's problem:
+`MIND_VISITOR_CAP` is a per-visitor daily call allowance, so a heavy user hits
+their own ceiling before anyone else's, and the narrate throttle is per visitor
+too — it used to be a single global timestamp, which meant one person's call put
+every *other* person into a 2.5-second refusal.
+
+Visitors are keyed on the first entry of `X-Forwarded-For`. That is not identity
+and cannot be: there are no accounts, a phone on cellular changes address, an
+office shares one. It is enough for the actual goal.
+
+The real ceiling above all of this is the provider's own rate limit on the
+account, not this server.
+
 **`MIND_DAILY_CAP` is the limit that matters.** Every other throttle here is
 per-browser: the client's timers, its cache, its request coalescing. None of that
 survives a stranger with devtools open, and the bill is yours. There are two caps —
