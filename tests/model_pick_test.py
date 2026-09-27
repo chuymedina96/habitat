@@ -76,6 +76,40 @@ ok("the alias beats its own dated snapshot",
 ok("and previews are ranked below stable",
    score("gemini-3.1-pro") > score("gemini-3.1-pro-preview"))
 
+print("\n  A DATE IS NOT A VERSION NUMBER\n")
+# The bug that reached production, and the reason this section exists.
+#
+# The minor-version group matched "2025" out of the date in gpt-5-2025-08-07 and
+# scored it as version 5.2025 — +202 against gpt-6-astra's +24 — so the live
+# server ranked an older generation, in its most expensive pinned form, above the
+# current one. By the code's own measurements that is ~70x the reasoning tokens
+# per planning call.
+#
+# The case above did NOT catch it: "gpt-6-astra-2026-08-01" has the word "astra"
+# between the version and the date, and the regex cannot reach across it. The real
+# name had nothing in between. Every fixture here is a name with the date directly
+# against the version, which is the shape that was missing.
+ok("a date straight after the version does not become the version",
+   score("gpt-5-2025-08-07") < score("gpt-6-astra"))
+ok("and the alias still beats that snapshot",
+   score("gpt-5") > score("gpt-5-2025-08-07"))
+ok("a snapshotted mini does not beat a real flagship",
+   score("gpt-5-mini-2025-08-07") < score("gpt-5"))
+ok("an o-series snapshot does not outrank everything",
+   score("o3-2025-04-16") < score("gpt-5"))
+ok("compact 8-digit dates are stripped too",
+   score("gpt-5-20250807") < score("gpt-6-astra"))
+ok("underscored dates are stripped too",
+   score("gpt-5_2025_08_07") < score("gpt-6-astra"))
+# The cap is the backstop for any four-digit number the strip misses — a context
+# length, a parameter count, a naming scheme nobody has invented yet.
+ok("no stray large number can dominate",
+   score("weird-model-4-999999") < score("gpt-6-astra") + 10)
+ok("the realistic OpenAI listing picks the flagship, dates and all",
+   pick(["gpt-4.1-mini", "gpt-4.1-2025-04-14", "gpt-5-2025-08-07", "gpt-5",
+         "gpt-6-astra", "gpt-5-mini-2025-08-07", "o3-2025-04-16",
+         "gpt-4o-2024-11-20", "text-embedding-3-large"]) == "gpt-6-astra")
+
 print("\n  REALISTIC ACCOUNT LISTINGS\n")
 ok("a full OpenAI listing picks gpt-6-astra",
    pick(["gpt-4.1-mini", "gpt-4.1", "gpt-6-astra", "gpt-5", "gpt-5-mini",

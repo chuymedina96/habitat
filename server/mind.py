@@ -446,16 +446,36 @@ def plan_score(name):
     if "mini" in n:  score -= 10
     if "lite" in n:  score -= 16
     if "nano" in n:  score -= 20
+    import re as _re
+    # Strip the date BEFORE reading a version, or the year becomes the version.
+    #
+    # This is the bug that put gpt-5-2025-08-07 ahead of gpt-6-astra in
+    # production. The minor-version group matched "2025" out of the date and
+    # scored it as version 5.2025 — worth +202 against a real model's +24 — so the
+    # ranking chose an older generation, in its most expensive pinned form, over
+    # the current one. The -3 snapshot penalty never stood a chance against it.
+    #
+    # It survived the tests because the fixture was "gpt-6-astra-2026-08-01",
+    # where the word "astra" sits between the version and the date and the regex
+    # cannot reach across it. The real name had nothing in between. A heuristic is
+    # only ever as good as the shapes it has been tried against.
+    dated = bool(_re.search(r"(19|20)\d{2}[-_]\d{2}[-_]\d{2}|[-_]\d{6,8}\b", n))
+    bare = _re.sub(r"[-_](19|20)\d{2}([-_]\d{2}){0,2}\b", "", n)
+    bare = _re.sub(r"[-_]\d{6,8}\b", "", bare)
     # Version, weighted above every tier difference within a family: a newer
     # generation generally beats an older one's bigger sibling, and this has to
     # dominate or a stale flagship outranks a current model forever.
-    import re as _re
-    m = _re.search(r"(\d+)(?:[.-](\d+))?", n)
+    m = _re.search(r"(\d+)(?:[.-](\d+))?", bare)
     if m:
-        score += int(m.group(1)) * 4 + (int(m.group(2) or 0) * 0.1)
+        major = min(int(m.group(1)), 99)
+        # A minor version is one or two digits. Anything bigger is a date, a
+        # parameter count or a context length that survived the strip above, and
+        # capping it means the worst such mistake costs 9.9 points, not 200.
+        minor = min(int(m.group(2) or 0), 99)
+        score += major * 4 + minor * 0.1
     # Dated snapshots are pinned duplicates of a rolling alias; prefer the alias,
     # which keeps working when the snapshot is retired.
-    if _re.search(r"\d{4}-\d{2}-\d{2}|\d{6,8}", n): score -= 3
+    if dated: score -= 3
     if "preview" in n or "exp" in n: score -= 6      # may vanish without notice
     return score
 
