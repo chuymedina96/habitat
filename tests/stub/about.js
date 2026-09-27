@@ -224,9 +224,11 @@ const HTML = `
       disagree.</p>
     <div class="arch">
       <div class="tier gpt">
-        <div class="t"><span class="hi">GPT — the deliberation</span>
+        <div class="t"><span class="hi">The planner — the deliberation</span>
           <span class="cost paid">costs tokens</span></div>
-        <div class="d">Every ~9 seconds it receives the creature's actual
+        <div class="d"><b class="modelname">a large language model</b> —
+          whichever one the server is configured with. Every ~9 seconds it
+          receives the creature's actual
           rendered eye-view <b>as an image</b>, plus its hunger, thirst, warmth
           and surroundings. It replies with <b>one goal from a fixed list of
           14</b> — <code>eat</code>, <code>drink</code>,
@@ -242,19 +244,19 @@ const HTML = `
           parameters, hand-written forward pass, no framework. It reads 864
           vision values, 4 needs, 7 word channels and 8 signals from the other
           creature, and decides what to do — <b>every single frame, whether or
-          not GPT is running</b>.</div>
+          not the planner is running</b>.</div>
       </div>
     </div>
     <div class="like">This split is the one your own head runs on every time you
       drive. <b>Deciding to go to the shop</b> is slow, deliberate and
-      occasional — that is GPT. <b>Staying in your lane</b> is fast, automatic
+      occasional — that is the planner. <b>Staying in your lane</b> is fast, automatic
       and constant, and you are not really thinking about it — that is the small
       network. Neither could do the other's job well.</div>
     <p>The steering between the two is deliberately stupid: turn toward the
       target, walk at it. All the intelligence sits in <i>choosing</i> the
       target, and putting any of it into the steering would blur the line the
       whole design rests on.</p>
-    <div class="note">Press <kbd>O</kbd> and GPT switches off entirely. The
+    <div class="note">Press <kbd>O</kbd> and the planner switches off entirely. The
       creatures keep going on 28,700 parameters alone, indefinitely, for free.
       Watching them build a shelter and then watching them stop is the most
       honest demonstration here.</div>
@@ -271,7 +273,7 @@ const HTML = `
         <em>24×18 pixels</em> — genuinely all he can see. There is a red smear on
         the left. <em>See it in the <b>What it sees</b> panel.</em></div></div>
       <div class="step gpt"><span class="n">3</span><div>That image and those
-        numbers go to <em>GPT</em>, which answers:
+        numbers go to <em class="modelname">the planner</em>, which answers:
         <em>goal: eat · why: "hunger 0.81, fruit 4m to the left"</em>.</div></div>
       <div class="step"><span class="n">4</span><div>The steering turns him left
         and walks. Nothing clever — just "face the target".</div></div>
@@ -301,14 +303,14 @@ const HTML = `
         <td>your praise, and the world judging whether a command was obeyed.
           Eligibility traces carry the credit back to what was active when it
           mattered</td></tr>
-      <tr><td>Imitating GPT</td><td>a real target, every frame</td>
-        <td>the network guesses what GPT will choose, is told the answer, and the
+      <tr><td>Imitating the planner</td><td>a real target, every frame</td>
+        <td>the network guesses what the planner will choose, is told the answer, and the
           error is backpropagated. The only place here it is ever told what the
           right answer was</td></tr>
     </table>
-    <p>So the small network is not downstream of GPT — it is <b>a student of
-      it</b>. It reads the same world every frame and forms its own opinion; when
-      GPT is driving, that opinion is scored against GPT's and corrected. The
+    <p>So the small network is not downstream of the planner — it is <b>a student
+      of it</b>. It reads the same world every frame and forms its own opinion; when
+      the planner is driving, that opinion is scored against it and corrected. The
       <b>Mind</b> panel shows how close it has got.</p>
   </section>
 
@@ -340,7 +342,7 @@ const HTML = `
       <b>obedience</b> percentage climb from roughly chance. If it never climbs,
       that is a real result about how much a 28,700-parameter network can learn
       from a voice — and it would be reported as one.</div>
-    <p><b>To the planner, fully.</b> <span class="hi">GPT</span> understands
+    <p><b>To the planner, fully.</b> <span class="hi">The language model</span> understands
       anything you type. "Go stand by the water and wait" needs no training at
       all — which is exactly the gap between the two layers, made visible.</p>
   </section>
@@ -377,7 +379,8 @@ const HTML = `
         somewhere, even though nobody put it there. Measured, not assumed</td></tr>
       <tr><td>What it says</td><td>its 8 signal units, and what each was found to
         correlate with. Discovered, not assigned</td></tr>
-      <tr><td>GPT is deciding</td><td>the current goal, the sentence spoken aloud,
+      <tr><td>Who is deciding</td><td>the model actually running, the current goal,
+        the sentence spoken aloud,
         and the reasoning. The reflex net's own opinion sits beside it</td></tr>
       <tr><td>Live log</td><td>what actually happened, newest first. Press
         <kbd>K</kbd> to copy the whole run</td></tr>
@@ -401,7 +404,7 @@ const HTML = `
       your instructions leave them better off than their own choices do. Waste
       their time and they are told they may refuse you.</div></div>
     <div class="t"><kbd>4</kbd><div><b>Press <kbd>O</kbd></b>
-      GPT switches off. The creatures carry on with nothing but their own
+      The planner switches off. The creatures carry on with nothing but their own
       networks, free, forever. Watching them build a shelter and then watching
       them stop is the most honest thing here.</div></div>
   </section>
@@ -413,7 +416,7 @@ const HTML = `
         it answers, and it remembers the conversation</span>
       <kbd>E</kbd><span>take the wheel yourself. The brain keeps thinking and the
         panel shows what it <i>wanted</i> to do beside what you did</span>
-      <kbd>O</kbd><span>switch GPT off — reflex networks only, free, forever</span>
+      <kbd>O</kbd><span>switch the planner off — reflex networks only, free, forever</span>
       <kbd>TAB</kbd><span>switch which creature you are watching</span>
       <kbd>G</kbd> / <kbd>N</kbd><span>praise or scold — this moves real weights</span>
       <kbd>M</kbd><span>talk out loud instead of typing</span>
@@ -480,6 +483,22 @@ export class About {
     let seen = false;
     try { seen = !!localStorage.getItem(SEEN_KEY); } catch { seen = false; }
     if (!seen) this.open();
+  }
+
+  /**
+   * Name the model that is actually configured.
+   *
+   * The copy says "the planner" throughout and this fills in the fact, rather
+   * than the copy naming a vendor it cannot verify. It said GPT for a while after
+   * the server had been pointed at Google, which is the precise failure the rest
+   * of this project is built to avoid.
+   */
+  setModel(name, provider) {
+    if (!name || name === this._model) return;
+    this._model = name;
+    for (const el of this.back.querySelectorAll(".modelname")) {
+      el.textContent = provider ? `${name} (${provider})` : name;
+    }
   }
 
   isOpen() { return this.back.classList.contains("open"); }

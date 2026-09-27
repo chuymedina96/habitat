@@ -21,7 +21,7 @@ const el = () => ({
   focus(){}, offsetHeight:100, tabIndex:-1,
   hidden:false, offsetWidth:560, clientWidth:560, clientHeight:176,
   style:{}, textContent:"", innerHTML:"", children:[],
-  querySelector: () => el(), width:0, height:0,
+  querySelector: () => el(), querySelectorAll: () => [], width:0, height:0,
 });
 // No matchMedia, so isTouch() is false and the mobile controls stay inert here —
 // which is the desktop path and the one this test is about.

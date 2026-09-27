@@ -47,3 +47,10 @@ node "$HERE/outcome_test.mjs" || exit 1
 # produces a phone that steers badly rather than a page that looks broken, so it
 # is invisible here and obvious in someone's hand.
 node "$HERE/touch_test.mjs" || exit 1
+
+# ── which model ends up doing the thinking ──────────────────────────────────
+# A runtime heuristic picks the planner, so when it is wrong the simulation gets
+# quietly dumber and nothing on screen says why. The first version scored "mini"
+# as a bonus and ranked gpt-5-mini above gpt-6-astra — the exact inversion of its
+# purpose, and invisible without this.
+python3 "$HERE/model_pick_test.py" || exit 1

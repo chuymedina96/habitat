@@ -2423,10 +2423,20 @@ const mobile = new Mobile({
 // counter in our own server and never touches the provider — and 15s is often
 // enough to watch a number climb while you play with it.
 let usage = null;
+let lastProblem = "";
 async function pollUsage() {
   try {
     const r = await fetch(new URL("/usage", location.href));
     usage = await r.json();
+    // The explainer names the planner generically; this fills in which one is
+    // actually configured, so no copy anywhere claims a vendor nobody checked.
+    about.setModel(usage.planModel, usage.provider);
+    // A misconfigured server is worth saying out loud once, not only in a panel
+    // somebody may have scrolled past.
+    if (usage.problem && usage.problem !== lastProblem) {
+      lastProblem = usage.problem;
+      logEvent("error", "server: " + usage.problem);
+    }
   } catch { /* the panel says "waiting"; a missing counter is not an error */ }
 }
 // Driven from the frame loop rather than by setInterval.
@@ -2764,6 +2774,8 @@ function updateHud(c, fwd, turn, eat) {
         + `\ncached: ${k(usage.cached)} of input (${pct}%)`
         + `  ${usage.in && !usage.cached ? "— nothing cached, the static prompt is being paid for every time" : ""}`
         + `\nbudget left: ${usage.callsLeft} calls · ${k(usage.tokensLeft)} tokens`
+        + `\n${usage.provider} · planner ${usage.planModel} · chat ${usage.chatModel}`
+        + (usage.problem ? `\n${usage.problem}` : "")
         + (presenceLine() ? `\n${presenceLine()}` : "");
     } else {
       uc.textContent = "waiting for the first call…";
@@ -2780,6 +2792,24 @@ function updateHud(c, fwd, turn, eat) {
   //
   // Both creatures are shown, because they are separate correspondents keeping
   // separate books and may well disagree about you.
+  // ── who is actually deciding ────────────────────────────────────────────
+  //
+  // This label was the static text "GPT is deciding · the net is the body", and
+  // both halves were wrong. It kept claiming GPT after the server was pointed at
+  // Google — an assertion about something the page had never checked, in a
+  // project whose one rule is that claims are measured. And the small network is
+  // not the body: when a plan is driving, the steering comes from drive() and the
+  // network's own outputs move nothing. It is a STUDENT, being corrected against
+  // the planner every frame, which is a more interesting thing to be.
+  const decideLbl = document.getElementById("deciding-label");
+  if (decideLbl) {
+    decideLbl.textContent = !plannerOn
+      ? "the reflex networks have the wheel · no model running"
+      : usage?.planModel
+        ? `${usage.planModel} is deciding · the net is learning to copy it`
+        : "a language model is deciding · the net is learning to copy it";
+  }
+
   const vc = document.getElementById("voicerec");
   if (vc) {
     const lines = [];

@@ -28,6 +28,7 @@ difference between working and not.
 import functools
 import json
 import os
+import threading
 import random
 import time
 import urllib.request
@@ -145,7 +146,7 @@ def config_problem():
 SYSTEM = """You translate a tiny neural network's internal state into one short \
 first-person sentence, as if narrating what a simple animal is experiencing.
 
-You will be given real numbers read out of a 768->32->3 network: what its \
+You will be given real numbers read out of an 883->32->12 network: what its \
 outputs are doing, what it can hear, how hungry and thirsty it is, and how many \
 of its 32 neurons are firing.
 
@@ -384,6 +385,128 @@ What to never do:
 If they asked you something, answer it. If you asked them something and they answered, respond to that — do not start over."""
 
 
+def list_models():
+    """Model ids the provider says this key can use. [] when it will not say.
+
+    Both providers expose this on the OpenAI-compatible surface and it costs no
+    tokens, which makes it the cheapest possible way to catch the single most
+    confusing misconfiguration there is: a model name that does not exist. That
+    fails as a 404 on every completion, with a body most people never see, and it
+    is indistinguishable from a broken key or an empty account.
+
+    This project has already been bitten by it once — gpt-5 was a default on
+    accounts that had no gpt-5.
+    """
+    url = BASE if BASE.endswith("/models") else f"{BASE}/models"
+    req = urllib.request.Request(
+        url, headers={"Authorization": f"Bearer {KEY}"})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            data = json.loads(r.read()).get("data") or []
+        # Gemini returns "models/gemini-3.1-flash-lite"; OpenAI returns the bare
+        # id. Compare on the last segment so one check covers both.
+        return [str(m.get("id", "")).split("/")[-1] for m in data]
+    except Exception:
+        return []
+
+
+def plan_score(name):
+    """How suited a model is to PLANNING, from its name alone. Higher is better.
+
+    Scored by substring rather than by a list of known ids, on purpose. Every
+    hardcoded model name in this file has already gone stale once — gpt-5 was a
+    default on accounts that had none, gemini-3.6-flash was a default whose free
+    tier allowed 20 calls a DAY. A name I write today is a 404 waiting for a
+    release note. Families and tiers change far more slowly than versions do.
+
+    This is a heuristic and it is allowed to be wrong; it only ever chooses among
+    models the provider has already said this key can use, and MIND_PLAN_MODEL
+    overrides it outright.
+    """
+    n = name.lower()
+    # Rule these out rather than rank them: they cannot do this job at all, and a
+    # near-miss on a name like "embedding-gecko" scoring above a real model is
+    # the failure mode that makes heuristics untrustworthy.
+    if any(bad in n for bad in ("embed", "aqa", "tts", "whisper", "image",
+                                "vision-only", "moderation", "rerank", "audio",
+                                "realtime", "transcribe", "dall-e", "sora")):
+        return -1
+    score = 0.0
+    # Tier. The planner reads an image, weighs several needs against a moral
+    # rule, and must emit strict JSON — that is the one call here where a
+    # reasoning-grade model earns its price.
+    # Tier markers are almost all REDUCTIONS. A flagship usually has no marker at
+    # all — gpt-6-astra says nothing about its size — so anything that names a
+    # tier is, with the exception of pro and ultra, telling you it is the small
+    # one. Scoring "mini" as a bonus ranked gpt-5-mini above gpt-6-astra, which
+    # is the exact inversion of what this function is for.
+    if "pro" in n:   score += 40
+    if "ultra" in n: score += 45
+    if "flash" in n: score += 18       # Google's mid tier, not a reduction
+    if "mini" in n:  score -= 10
+    if "lite" in n:  score -= 16
+    if "nano" in n:  score -= 20
+    # Version, weighted above every tier difference within a family: a newer
+    # generation generally beats an older one's bigger sibling, and this has to
+    # dominate or a stale flagship outranks a current model forever.
+    import re as _re
+    m = _re.search(r"(\d+)(?:[.-](\d+))?", n)
+    if m:
+        score += int(m.group(1)) * 4 + (int(m.group(2) or 0) * 0.1)
+    # Dated snapshots are pinned duplicates of a rolling alias; prefer the alias,
+    # which keeps working when the snapshot is retired.
+    if _re.search(r"\d{4}-\d{2}-\d{2}|\d{6,8}", n): score -= 3
+    if "preview" in n or "exp" in n: score -= 6      # may vanish without notice
+    return score
+
+
+def choose_plan_model():
+    """Pick the best planning model this key actually has.
+
+    The default was the same cheap model used for narration, which contradicts the
+    comment directly above it: the planner is the one call where intelligence
+    matters. Rather than hardcode a better name I cannot verify from here, ask the
+    provider what it has and rank it. Costs no tokens.
+
+    Returns (model, why) — `why` is printed, because a server that silently picks
+    a different model than you configured is worse than one that picks badly.
+    """
+    if os.environ.get("MIND_PLAN_MODEL"):
+        return PLAN_MODEL, "set explicitly via MIND_PLAN_MODEL"
+    have = [m for m in list_models() if plan_score(m) >= 0]
+    if not have:
+        return PLAN_MODEL, "provider would not list its models — keeping the default"
+    best = max(have, key=plan_score)
+    if best == PLAN_MODEL:
+        return PLAN_MODEL, f"best of {len(have)} models this key offers"
+    return best, (f"best of {len(have)} models this key offers "
+                  f"(default was {PLAN_MODEL})")
+
+
+def check_models():
+    """Verify the configured models exist, and upgrade the planner if it can."""
+    global PLAN_MODEL
+    have = list_models()
+    if not have:
+        return          # provider would not say; not evidence of a problem
+    for label, want in (("planner", PLAN_MODEL), ("chat", MODEL)):
+        if want not in have:
+            close = [m for m in have if want.split("-")[0] in m][:6]
+            print(f"\n  !! {label} model {want!r} is NOT available on this key."
+                  f"\n     every call using it would fail as a 404."
+                  + (f"\n     available and similar: {', '.join(close)}"
+                     if close else
+                     f"\n     this key lists {len(have)} models; "
+                     f"first few: {', '.join(have[:6])}") + "\n",
+                  flush=True)
+    chosen, why = choose_plan_model()
+    if chosen != PLAN_MODEL:
+        print(f"  planner   {chosen}   ({why})", flush=True)
+        PLAN_MODEL = chosen
+    else:
+        print(f"  planner   {PLAN_MODEL} confirmed   ({why})", flush=True)
+
+
 class RateLimited(Exception):
     """Distinct from a real failure, so the UI can say "busy" instead of "broken"."""
 
@@ -503,6 +626,17 @@ class Handler(SimpleHTTPRequestHandler):
             return self._send(200, {
                 **{k: _usage[k] for k in ("calls", "in", "out", "cached", "models")},
                 "day": _usage["day"],
+                # Which models are ACTUALLY configured, so the interface can stop
+                # asserting one. The HUD said "GPT is deciding" as static text,
+                # which stayed on screen unchanged after the server was pointed at
+                # Google — a label claiming something the server was not doing, in
+                # a project whose one rule is that claims are measured. The page
+                # reads the answer now instead of restating an assumption.
+                "planModel": PLAN_MODEL,
+                "chatModel": MODEL,
+                "provider": ("Google" if GEMINI_HOST in BASE
+                             else "OpenAI" if "openai.com" in BASE else BASE),
+                "problem": config_problem(),
                 "callCap": DAILY_CAP, "tokenCap": DAILY_TOKENS,
                 "callsLeft": max(0, DAILY_CAP - _budget["spent"]),
                 "tokensLeft": max(0, DAILY_TOKENS - total),
@@ -940,6 +1074,10 @@ if __name__ == "__main__":
     print(f"  budget    {DAILY_CAP} calls or {DAILY_TOKENS:,} tokens per day",
           flush=True)
     print("  usage     GET /usage   (real numbers from the provider)", flush=True)
+    if KEY and not _problem:
+        # In a thread: a provider that takes ten seconds to answer must not delay
+        # binding the port, because a platform reads a slow bind as a failed boot.
+        threading.Thread(target=check_models, daemon=True).start()
     ThreadingHTTPServer.allow_reuse_address = True
     handler = functools.partial(Handler, directory=WEB)
     ThreadingHTTPServer((HOST, PORT), handler).serve_forever()
