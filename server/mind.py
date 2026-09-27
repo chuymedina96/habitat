@@ -541,9 +541,72 @@ class QuotaExhausted(Exception):
     """
 
 
-_last = {"t": 0.0}
 _interp_cache = {}
-MIN_GAP = 2.5      # seconds between upstream calls, total
+MIN_GAP = 2.5      # seconds between narrate calls, PER VISITOR
+
+# ── who is here ────────────────────────────────────────────────────────────
+#
+# Every visitor runs their own garden in their own browser and makes their own
+# calls through this one server, so the cost scales linearly with however many
+# people have the page open — and until now they all drew on one shared daily
+# budget, meaning one person with ten tabs could spend the whole day's allowance
+# in eleven minutes and everybody else would see "quota spent" for something they
+# had no part in.
+#
+# The narrate throttle had the same shape and was worse, because it was a single
+# global timestamp: one visitor's call put every OTHER visitor into a 2.5-second
+# refusal. A throttle meant to pace one browser was silently pacing all of them
+# together.
+#
+# So spending is tracked per visitor, by forwarded IP. That is not identity and
+# cannot be — there are no accounts here, a phone on cellular changes address, an
+# office shares one. It is good enough for the actual goal, which is that one
+# heavy user degrades their own experience rather than everyone's.
+VISITOR_CAP = int(os.environ.get("MIND_VISITOR_CAP", 1200))
+VISITOR_IDLE = 180          # seconds before we stop counting somebody as present
+_visitors = {}              # ip -> {"spent", "seen", "day", "last_narrate"}
+_vlock = threading.Lock()
+
+
+def visitor_key(handler):
+    """A rough per-person key. The forwarded client address, or the socket."""
+    # Heroku's router appends the real client to X-Forwarded-For; the first entry
+    # is the client and the rest are proxies. Reading the LAST one would key every
+    # visitor to the same router address and merge them all into one.
+    fwd = handler.headers.get("X-Forwarded-For", "")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    try:
+        return handler.client_address[0]
+    except Exception:
+        return "unknown"
+
+
+def visitor(key):
+    """That visitor's record for today, created and rolled over as needed."""
+    today = _today()
+    with _vlock:
+        v = _visitors.get(key)
+        if v is None or v["day"] != today:
+            v = {"spent": 0, "seen": 0.0, "day": today, "last_narrate": 0.0}
+            _visitors[key] = v
+        v["seen"] = time.time()
+        # Bounded: a long-running public page must not accumulate a row per
+        # address forever. Evicting the idle is safe — a returning visitor simply
+        # gets a fresh allowance, which is the generous direction to be wrong in.
+        if len(_visitors) > 400:
+            cut = time.time() - VISITOR_IDLE * 4
+            for k in [k for k, r in _visitors.items()
+                      if r["seen"] < cut and k != key]:
+                del _visitors[k]
+        return v
+
+
+def present():
+    """How many people have the page open, roughly."""
+    cut = time.time() - VISITOR_IDLE
+    with _vlock:
+        return sum(1 for r in _visitors.values() if r["seen"] > cut)
 
 # A public URL spends a real key, and anybody can open it.
 #
@@ -580,7 +643,38 @@ _budget = {"day": None, "spent": 0}
 # sent on every plan call and accounts for about 61% of all input tokens, so
 # whether the provider is serving it from its prompt cache is the single largest
 # factor in what this costs — and it is a fact to read rather than a hope.
-_usage = {"day": None, "calls": 0, "in": 0, "out": 0, "cached": 0, "models": {}}
+_usage = {"day": None, "calls": 0, "in": 0, "out": 0, "cached": 0, "models": {},
+          # Per endpoint, because "1600 calls an hour" does not tell you what to
+          # change. Knowing that plan is 80% of the spend and talk is 15% tells
+          # you exactly which throttle to touch.
+          "kinds": {}}
+
+# Dollars, when someone tells us the rate.
+#
+# Deliberately configuration rather than a table in this file. A price list
+# hardcoded here would be wrong within weeks and wrong in the most damaging
+# direction — quietly, in a number somebody is budgeting against. Tokens are
+# measured and exact; money is arithmetic on top of a figure only the account
+# holder can read off their own billing page.
+#
+# Per MILLION tokens, matching how every provider publishes them.
+PRICE_IN = float(os.environ.get("MIND_PRICE_IN", 0) or 0)
+PRICE_OUT = float(os.environ.get("MIND_PRICE_OUT", 0) or 0)
+# Cached input is discounted, and by enough to matter here: PLAN_SYSTEM is ~2000
+# static tokens of a ~2050-token call, so most input on the expensive endpoint is
+# cache-eligible.
+PRICE_CACHED = float(os.environ.get("MIND_PRICE_CACHED", 0) or 0)
+
+
+def spend_usd():
+    """Estimated cost of today's tokens, or None when no prices are configured."""
+    if not (PRICE_IN or PRICE_OUT):
+        return None
+    fresh = max(0, _usage["in"] - _usage["cached"])
+    cached_rate = PRICE_CACHED if PRICE_CACHED else PRICE_IN
+    return (fresh * PRICE_IN
+            + _usage["cached"] * cached_rate
+            + _usage["out"] * PRICE_OUT) / 1_000_000
 
 
 def _today():
@@ -596,17 +690,26 @@ def _roll():
         _usage.update(day=d, calls=0, **{"in": 0}, out=0, cached=0, models={})
 
 
-def _charge():
-    """Count one upstream call, or refuse. Raises QuotaExhausted when spent."""
+def _charge(who=None):
+    """Count one upstream call, or refuse. Raises QuotaExhausted when spent.
+
+    `who` is a visitor record. Their own allowance is checked first, so a heavy
+    user hits their own ceiling before they can reach anybody else's.
+    """
     _roll()
+    if who is not None and who["spent"] >= VISITOR_CAP:
+        raise QuotaExhausted(
+            f"you have used your own allowance of {VISITOR_CAP} calls for today")
     if _budget["spent"] >= DAILY_CAP:
         raise QuotaExhausted(f"daily cap of {DAILY_CAP} calls reached")
     if _usage["in"] + _usage["out"] >= DAILY_TOKENS:
         raise QuotaExhausted(f"daily token budget of {DAILY_TOKENS:,} reached")
     _budget["spent"] += 1
+    if who is not None:
+        who["spent"] += 1
 
 
-def _record(model, usage):
+def _record(model, usage, kind="other"):
     """Bank the provider's own accounting of a call that succeeded."""
     if not isinstance(usage, dict):
         return
@@ -621,12 +724,12 @@ def _record(model, usage):
     _usage["in"] += pin
     _usage["out"] += out
     _usage["cached"] += cached
-    m = _usage["models"].setdefault(model, {"calls": 0, "in": 0, "out": 0,
-                                            "cached": 0})
-    m["calls"] += 1
-    m["in"] += pin
-    m["out"] += out
-    m["cached"] += cached
+    for bucket, name in ((_usage["models"], model), (_usage["kinds"], kind)):
+        b = bucket.setdefault(name, {"calls": 0, "in": 0, "out": 0, "cached": 0})
+        b["calls"] += 1
+        b["in"] += pin
+        b["out"] += out
+        b["cached"] += cached
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -642,6 +745,9 @@ class Handler(SimpleHTTPRequestHandler):
         # not exist.
         if self.path.rstrip("/") == "/usage":
             _roll()
+            # Reading /usage marks you present; the page polls it every 15s, which
+            # is exactly the heartbeat a presence count needs and costs nothing.
+            _v = visitor(visitor_key(self))
             total = _usage["in"] + _usage["out"]
             return self._send(200, {
                 **{k: _usage[k] for k in ("calls", "in", "out", "cached", "models")},
@@ -652,6 +758,12 @@ class Handler(SimpleHTTPRequestHandler):
                 # Google — a label claiming something the server was not doing, in
                 # a project whose one rule is that claims are measured. The page
                 # reads the answer now instead of restating an assumption.
+                "kinds": _usage["kinds"],
+                "usd": spend_usd(),
+                "priced": bool(PRICE_IN or PRICE_OUT),
+                "here": present(),
+                "yours": {"spent": _v["spent"], "cap": VISITOR_CAP,
+                          "left": max(0, VISITOR_CAP - _v["spent"])},
                 "planModel": PLAN_MODEL,
                 "chatModel": MODEL,
                 "provider": ("Google" if GEMINI_HOST in BASE
@@ -689,7 +801,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
 
-    def _gemini(self, system, user, max_tokens=800, tries=5, model=None):
+    def _gemini(self, system, user, max_tokens=800, tries=5, model=None,
+                kind="other"):
         """One call, shared by narration and interpretation.
 
         max_tokens 800, not 60: this model spends tokens reasoning before it
@@ -735,7 +848,7 @@ class Handler(SimpleHTTPRequestHandler):
         # Charged once per logical call, not once per retry: a busy upstream is
         # not the visitor spending money, and billing them for it would empty
         # the day's budget on the first bad afternoon.
-        _charge()
+        _charge(visitor(visitor_key(self)))
         last = None
         for attempt in range(tries):
             try:
@@ -747,7 +860,7 @@ class Handler(SimpleHTTPRequestHandler):
                     # An empty completion is retried below, and banking it would
                     # count one logical call several times.
                     if text:
-                        _record(model, body.get("usage"))
+                        _record(model, body.get("usage"), kind)
                 # An empty completion is a FAILURE, not an answer. This model
                 # spends tokens reasoning before it emits anything and
                 # occasionally returns content: null, which used to sail
@@ -821,7 +934,8 @@ class Handler(SimpleHTTPRequestHandler):
             )
             try:
                 return self._send(200, {"text": self._gemini(TALK_SYSTEM, prompt,
-                                                             max_tokens=400)})
+                                                             max_tokens=400,
+                                                             kind="talk")})
             except QuotaExhausted:
                 return self._send(200, {"text": "", "quota": True})
             except RateLimited:
@@ -902,7 +1016,7 @@ class Handler(SimpleHTTPRequestHandler):
                     if img else prompt)
             try:
                 raw = self._gemini(PLAN_SYSTEM, user, max_tokens=2000,
-                                   model=PLAN_MODEL)
+                                   model=PLAN_MODEL, kind="plan")
                 # Models wrap JSON in fences often enough that stripping them is
                 # cheaper than a retry.
                 txt = raw.strip()
@@ -954,7 +1068,8 @@ class Handler(SimpleHTTPRequestHandler):
             prompt = ("Creature A:\n" + side(a, d.get("heardByB", 0))
                       + "\n\nCreature B:\n" + side(b, d.get("heardByA", 0)))
             try:
-                return self._send(200, {"text": self._gemini(DIALOGUE_SYSTEM, prompt),
+                return self._send(200, {"text": self._gemini(DIALOGUE_SYSTEM, prompt,
+                                                     kind="dialogue"),
                                         "prompt": prompt})
             except QuotaExhausted:
                 return self._send(200, {"text": "", "quota": True})
@@ -997,7 +1112,8 @@ class Handler(SimpleHTTPRequestHandler):
                           + "\n".join(f"  {t}" for t in chat)
                           + "\n\n" + prompt)
             try:
-                return self._send(200, {"text": self._gemini(CONVERSE_SYSTEM, prompt),
+                return self._send(200, {"text": self._gemini(CONVERSE_SYSTEM, prompt,
+                                                     kind="converse"),
                                         "prompt": prompt})
             except QuotaExhausted:
                 return self._send(200, {"text": "", "quota": True})
@@ -1023,7 +1139,8 @@ class Handler(SimpleHTTPRequestHandler):
             if key in _interp_cache:
                 return self._send(200, {"word": _interp_cache[key], "cached": True})
             try:
-                word = self._gemini(INTERPRET_SYSTEM, said, max_tokens=400).lower()
+                word = self._gemini(INTERPRET_SYSTEM, said, max_tokens=400,
+                                    kind="interpret").lower()
                 word = "".join(c for c in word if c.isalpha())
                 if word not in ("come", "stop", "eat", "follow", "no", "good",
                                 "dont", "none"):
@@ -1038,10 +1155,14 @@ class Handler(SimpleHTTPRequestHandler):
                 _interp_cache.clear()
             _interp_cache[key] = word
             return self._send(200, {"word": word, "said": said})
+        # Per visitor, not global. One shared timestamp meant one person's call
+        # put every OTHER person into a 2.5-second refusal — a throttle written to
+        # pace one browser, silently pacing all of them together.
+        me = visitor(visitor_key(self))
         now = time.time()
-        if now - _last["t"] < MIN_GAP:
+        if now - me["last_narrate"] < MIN_GAP:
             return self._send(429, {"error": "throttled"})
-        _last["t"] = now
+        me["last_narrate"] = now
 
         n = int(self.headers.get("Content-Length", 0))
         try:
@@ -1059,7 +1180,7 @@ class Handler(SimpleHTTPRequestHandler):
             f"brightest thing in view: {state.get('view', 'unclear')}"
         )
         try:
-            text = self._gemini(SYSTEM, prompt)
+            text = self._gemini(SYSTEM, prompt, kind="narrate")
             return self._send(200, {"text": text, "prompt": prompt})
         except Exception as e:
             return self._send(502, {"error": str(e)[:200]})
@@ -1091,8 +1212,12 @@ if __name__ == "__main__":
         # Two blank lines and the word twice, because this is the one message
         # that decides whether anything here works at all.
         print(f"\n  !! MISCONFIGURED: {_problem}\n", flush=True)
-    print(f"  budget    {DAILY_CAP} calls or {DAILY_TOKENS:,} tokens per day",
-          flush=True)
+    print(f"  budget    {DAILY_CAP} calls or {DAILY_TOKENS:,} tokens per day"
+          f"   ({VISITOR_CAP} per visitor)", flush=True)
+    if PRICE_IN or PRICE_OUT:
+        print(f"  prices    ${PRICE_IN}/M in, ${PRICE_OUT}/M out"
+              + (f", ${PRICE_CACHED}/M cached" if PRICE_CACHED else ""),
+              flush=True)
     print("  usage     GET /usage   (real numbers from the provider)", flush=True)
     if KEY and not _problem:
         # In a thread: a provider that takes ten seconds to answer must not delay

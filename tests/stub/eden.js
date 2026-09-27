@@ -2768,20 +2768,56 @@ function updateHud(c, fwd, turn, eat) {
   // the provider is serving it from cache dominates what this costs.
   const uc = document.getElementById("usage");
   if (uc) {
-    if (usage) {
-      const k = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(2)}M`
-                     : n >= 1e3 ? `${(n / 1e3).toFixed(0)}k` : `${n}`;
-      const pct = usage.in ? Math.round(usage.cached / usage.in * 100) : 0;
-      uc.textContent =
-        `today: ${usage.calls} calls · ${k(usage.in)} in · ${k(usage.out)} out`
-        + `\ncached: ${k(usage.cached)} of input (${pct}%)`
-        + `  ${usage.in && !usage.cached ? "— nothing cached, the static prompt is being paid for every time" : ""}`
-        + `\nbudget left: ${usage.callsLeft} calls · ${k(usage.tokensLeft)} tokens`
-        + `\n${usage.provider} · planner ${usage.planModel} · chat ${usage.chatModel}`
-        + (usage.problem ? `\n${usage.problem}` : "")
-        + (presenceLine() ? `\n${presenceLine()}` : "");
-    } else {
+    if (!usage) {
       uc.textContent = "waiting for the first call…";
+    } else {
+      const k = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(2)}M`
+                     : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : `${n}`;
+      const pct = usage.in ? Math.round(usage.cached / usage.in * 100) : 0;
+      const L = [];
+
+      // Money first when it is known, because that is the number being watched.
+      // Tokens are measured and exact; dollars are arithmetic on a rate only the
+      // account holder can read off their billing page, so it is labelled as an
+      // estimate and simply absent until someone supplies the rate.
+      if (usage.priced && usage.usd != null) {
+        L.push(`≈ $${usage.usd.toFixed(4)} today   (estimate, at your configured rates)`);
+      }
+      L.push(`${usage.calls} calls · ${k(usage.in)} in · ${k(usage.out)} out`);
+
+      // Cached share. This is the number that decides the bill: the planner's
+      // 2,000-token system prompt is static and resent every call, so whether the
+      // provider serves it from cache is most of what you pay.
+      L.push(usage.in
+        ? `cache: ${pct}% of input served from cache` +
+          (pct < 20 ? "  ← low; the static prompt is being paid for each time" : "")
+        : "cache: nothing yet");
+
+      // Which endpoint is actually spending. "1600 calls an hour" does not tell
+      // you what to change; "plan is 80% of it" tells you exactly which throttle.
+      const kinds = Object.entries(usage.kinds || {})
+        .sort((a, b) => b[1].in - a[1].in);
+      if (kinds.length) {
+        const tot = kinds.reduce((n, [, v]) => n + v.in + v.out, 0) || 1;
+        L.push("where it goes:  " + kinds.map(([name, v]) =>
+          `${name} ${Math.round((v.in + v.out) / tot * 100)}% (${v.calls})`).join("   "));
+      }
+
+      // Budgets, yours and everyone's. Shown together because a visitor who hits
+      // their own ceiling needs to know it was theirs and not the server's.
+      if (usage.yours) {
+        L.push(`your allowance: ${usage.yours.left} of ${usage.yours.cap} calls left`);
+      }
+      L.push(`shared today: ${usage.callsLeft} calls · ${k(usage.tokensLeft)} tokens left`);
+      if (usage.here > 1) {
+        // Every visitor runs their own garden and spends from the same key, so
+        // this is a cost fact, not a vanity metric.
+        L.push(`${usage.here} people here — each one spends from the same key`);
+      }
+      L.push(`${usage.provider} · planner ${usage.planModel} · chat ${usage.chatModel}`);
+      if (usage.problem) L.push(usage.problem);
+      if (presenceLine()) L.push(presenceLine());
+      uc.textContent = L.join("\n");
     }
   }
 
