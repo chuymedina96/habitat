@@ -65,6 +65,15 @@
 
   /* Full window here; a band on a phone. Everything else is positioned against
      --stage-h so the split lives in exactly one place. */
+  #about-btn { position:fixed; top:8px; left:74px; z-index:6;
+    font:700 11px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    letter-spacing:.4px; padding:7px 11px; border-radius:20px;
+    border:1px solid #2c3a32; background:rgba(16,22,18,.82); color:#8fa896;
+    cursor:pointer; backdrop-filter:blur(4px);
+    -webkit-tap-highlight-color:transparent; }
+  #about-btn:hover { background:rgba(30,44,34,.92); color:#dfe8e2;
+    border-color:#4a7a5c; }
+
   #stage { position:fixed; inset:0; z-index:0; overflow:hidden; }
   #stage > canvas { display:block; width:100%; height:100%; }
 
@@ -115,6 +124,11 @@
        which is now the panel. */
     #title { top:calc(var(--stage-h) - 19px); bottom:auto; left:12px;
       font-size:10px; opacity:.5; }
+    /* The touch bar owns the top of a phone screen, so this moves down beside
+       the title rather than fighting it for the same 40 pixels. */
+    #about-btn { top:auto; bottom:auto; left:auto; right:12px;
+      top:calc(var(--stage-h) - 26px); padding:6px 10px; font-size:10.5px; }
+    body:has(#hud.hidden) #about-btn { top:auto; bottom:26px; }
     #fps { top:calc(var(--stage-h) - 19px); bottom:auto; right:12px;
       font-size:10px; opacity:.5; }
     body:has(#hud.hidden) #title, body:has(#hud.hidden) #fps { top:auto; bottom:8px; }
@@ -205,6 +219,12 @@
 <div id="stage"></div>
 
 <div id="title">E D E N</div>
+<!-- Always visible, on every screen size. The only ways in before were the ?
+     key, which nobody guesses, and a link inside the keyboard-hints block —
+     which is display:none on a phone. An explainer nobody can find is an
+     explainer that does not exist. -->
+<button id="about-btn" title="What is all this? (?)"
+        aria-label="What is all this?">?&nbsp;&nbsp;what is this</button>
 <div id="fps">–</div>
 
 <div id="hud">

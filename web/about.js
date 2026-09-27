@@ -15,7 +15,13 @@
 // parts are measured and which are written, and never let a sentence imply the
 // creatures understand more than they do.
 
-const SEEN_KEY = "eden.explained";
+// Versioned on purpose.
+//
+// This was "eden.explained", so everybody who had dismissed the first version
+// never saw the rewrite — the flag recorded that they had read SOMETHING, and the
+// something had since changed completely. Bumping the suffix shows a materially
+// new explainer once, and only once. It is not for tweaks.
+const SEEN_KEY = "eden.explained.v2";
 
 const CSS = `
 /* Animated with visibility + opacity rather than display, because display is not

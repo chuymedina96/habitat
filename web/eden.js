@@ -2381,10 +2381,12 @@ let micStatus = "", micStatusAt = 0;
 // one distinction this project exists to make. It opens once, on a first visit,
 // and is reachable after that from ? or the about button.
 const about = new About();
-document.getElementById("about-link")?.addEventListener("click", (e) => {
-  e.preventDefault();
-  about.open();
-});
+for (const id of ["about-link", "about-btn"]) {
+  document.getElementById(id)?.addEventListener("click", (e) => {
+    e.preventDefault();
+    about.open();
+  });
+}
 
 // ── hands for a phone ────────────────────────────────────────────────────
 //
@@ -2803,11 +2805,28 @@ function updateHud(c, fwd, turn, eat) {
   // the planner every frame, which is a more interesting thing to be.
   const decideLbl = document.getElementById("deciding-label");
   if (decideLbl) {
-    decideLbl.textContent = !plannerOn
-      ? "the reflex networks have the wheel · no model running"
-      : usage?.planModel
-        ? `${usage.planModel} is deciding · the net is learning to copy it`
-        : "a language model is deciding · the net is learning to copy it";
+    // Order matters, and it is the order of what actually stops what. A server
+    // with no key is not running a planner, however neatly it can name the model
+    // it WOULD use — printing "gpt-6-astra is deciding" above "no API key set"
+    // states two things that cannot both be true, and the reader has to work out
+    // which one to believe.
+    decideLbl.textContent = usage?.problem
+      ? "nothing is deciding — the server has no working key"
+      : !plannerOn
+        ? "the reflex networks have the wheel · no model running"
+        : usage?.planModel
+          ? `${usage.planModel} is deciding · the net is learning to copy it`
+          : "a language model is deciding · the net is learning to copy it";
+    decideLbl.style.color = usage?.problem ? "#d08a72" : "#c47fb4";
+  }
+
+  // The planner panel says "waiting for a first plan…" until one arrives, which
+  // is indistinguishable from a wait that will never end. A server that cannot
+  // call anything should say so here, where somebody watching for a plan is
+  // already looking.
+  if (usage?.problem) {
+    const pl = document.getElementById("planner");
+    if (pl) pl.textContent = usage.problem;
   }
 
   const vc = document.getElementById("voicerec");
