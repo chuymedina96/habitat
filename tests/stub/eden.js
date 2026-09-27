@@ -3,6 +3,7 @@ const THREE = THREEDEFAULT;
 import { Brain, WORDS } from "./brain.js";
 import { Ears } from "./voice.js";
 import { Mobile } from "./touch.js";
+import { About } from "./about.js";
 import { ProbeSet } from "./probes.js";
 import { CONCEPTS, Lexicon } from "./lexicon.js";
 import { ask, mindStatusLine, presenceLine } from "./mindclient.js";
@@ -10,8 +11,22 @@ import { Planner } from "./planner.js";
 import { logEvent, renderLog, logAsText, clearLog } from "./eventlog.js";
 import { NetViz } from "./netviz.js";
 
-const W = () => window.innerWidth;
-const H = () => window.innerHeight;
+// The garden's viewport is a DOM element, not the window.
+//
+// It used to be the window: setSize(innerWidth, innerHeight), canvas at the
+// document root, and the HUD laid over the top of it as a fixed overlay. On a
+// desktop that is invisible — the panel covers 46vh of sky and nobody minds. On
+// a phone the panel needs most of the screen to be readable at all, so it was
+// covering most of the WORLD, and the thing being explained was behind the
+// explanation.
+//
+// Sizing to a container instead makes the split a layout question, which is
+// where it belongs: CSS says how tall the garden is at this screen width, and
+// the renderer follows. Desktop still gets the whole window, because #stage is
+// inset:0 there — same code path, no device branch.
+const stage = document.getElementById("stage");
+const W = () => stage.clientWidth || window.innerWidth;
+const H = () => stage.clientHeight || window.innerHeight;
 
 // ── scene ────────────────────────────────────────────────────────────────
 const scene = new THREE.Scene();
@@ -42,7 +57,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
-document.body.appendChild(renderer.domElement);
+stage.appendChild(renderer.domElement);
 
 const camera = new THREE.PerspectiveCamera(60, W() / H(), 0.1, 400);
 
@@ -2360,6 +2375,18 @@ const ears = new Ears((word, said) => {
 
 let micStatus = "", micStatusAt = 0;
 
+// ── the explainer ────────────────────────────────────────────────────────
+//
+// 26 panels of live numbers and no way to tell which of them is a neural network,
+// which is a language model, and which was measured rather than asserted — the
+// one distinction this project exists to make. It opens once, on a first visit,
+// and is reachable after that from ? or the about button.
+const about = new About();
+document.getElementById("about-link")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  about.open();
+});
+
 // ── hands for a phone ────────────────────────────────────────────────────
 //
 // Every callback here routes to the same code the matching key routes to, rather
@@ -2374,6 +2401,7 @@ const mobile = new Mobile({
   KeyN: () => { crew[focus].brain.reinforce(-1); flash("no"); },
   KeyH: () => document.getElementById("hud").classList.toggle("hidden"),
   KeyC: () => { firstPerson = !firstPerson; },
+  about: () => about.toggle(),
   status: (t) => { micStatus = t; micStatusAt = performance.now(); },
 });
 
@@ -2459,19 +2487,33 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyR") { localStorage.removeItem("eden.best");
     bestBrain = null; bestFitness = 0; generation = 0; nextGeneration(); }
   if (e.code === "KeyH") document.getElementById("hud").classList.toggle("hidden");
+  // ? and I both, because ? needs shift on most layouts and nobody guesses that
+  // twice. The text box stops propagation, so typing "why?" never opens this.
+  if (e.key === "?" || e.code === "KeyI") about.toggle();
   if (e.code === "KeyG") { crew[focus].brain.reinforce(+1); flash("good"); }
   if (e.code === "KeyN") { crew[focus].brain.reinforce(-1); flash("no"); }
   if (e.code === "Tab") { e.preventDefault(); focus = (focus + 1) % crew.length; }
 });
 addEventListener("keyup", (e) => (keys[e.code] = false));
-addEventListener("resize", () => {
-  camera.aspect = W() / H(); camera.updateProjectionMatrix();
-  renderer.setSize(W(), H());
+function fitStage() {
+  const w = W(), h = H();
+  if (!w || !h) return;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h, false);      // false: never write inline CSS size
   sizeNet();
-});
-// Rotating a phone changes the column width without always firing resize first,
-// and the reflow lands a frame or two later than the event.
-addEventListener("orientationchange", () => setTimeout(sizeNet, 300));
+}
+
+// Observing the element rather than listening for resize. The garden's height is
+// set in CSS and changes for reasons the window never hears about — a rotation
+// that reflows before it fires, the panel being hidden, a keyboard opening over
+// the viewport. ResizeObserver reports the one thing that actually matters.
+if (typeof ResizeObserver === "function") {
+  new ResizeObserver(fitStage).observe(stage);
+} else {
+  addEventListener("resize", fitStage);
+}
+addEventListener("orientationchange", () => setTimeout(fitStage, 300));
 renderer.domElement.addEventListener("click", () => renderer.domElement.requestPointerLock());
 addEventListener("mousemove", (e) => {
   if (document.pointerLockElement && driving) crew[focus].heading -= e.movementX * 0.0026;

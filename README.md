@@ -115,6 +115,21 @@ devicePixelRatio `scale()` was being wiped two lines later and every curve had
 been drawn at 1× and stretched on every retina display since. The comment above
 it claimed the opposite.
 
+**The garden stops being a backdrop.** It used to be sized to the window, with
+the panel laid over it as a fixed overlay — invisible on a desktop, where the
+panel covers 46vh of sky and nobody minds. On a phone the panel needs most of the
+screen to be readable at all, so it was covering most of the *world*: the
+explanation sitting on top of the thing being explained. The renderer now sizes
+to a `#stage` element instead, so the split is a CSS question — one custom
+property, `--stage-h` — and a `ResizeObserver` keeps the camera and the canvas
+following it. Desktop is the same code path with `#stage { inset:0 }`; there is
+no device branch in the JavaScript.
+
+That breakpoint is `max-width: 820px` **or** a short landscape viewport, because
+a phone in landscape is commonly *wider* than 820px — an iPhone 14 is 844 — and a
+width-only rule dropped exactly those devices back to a floating panel over a
+letterboxed garden.
+
 **Tilt answers two problems at once,** which is why it is worth a permission
 prompt. Looking around needed a replacement for pointer lock, and steering needed
 an analogue axis; a phone in the hand already has a continuous two-axis input
@@ -132,6 +147,22 @@ device swaps which axis means "sideways" and re-calibrates.
 laptop has, and every way of getting it wrong yields a phone that steers badly
 rather than a page that looks broken — invisible on this machine, obvious in
 somebody's hand.
+
+---
+
+## The explainer
+
+27 panels of live numbers, and nothing on screen says which of them is a neural
+network, which is a language model, and which was *measured* rather than
+asserted — the one distinction this project exists to make. Without that, it
+reads as a screensaver with unusually good telemetry.
+
+So `web/about.js` is a modal that opens on a first visit and is reachable after
+that from `?`, the `about` button on a phone, or the link in the key list. It
+covers the two-tier architecture and which tier costs money, the three learning
+mechanisms and which one carries a real target, why a spoken word arrives as
+input neurons instead of as a command, what the one rule is, and how to read each
+panel.
 
 ---
 

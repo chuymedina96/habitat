@@ -109,6 +109,9 @@ export class Mobile {
       no:     mk("no", "KeyN", "bad"),
       panel:  mk("panel", "KeyH"),
       look:   mk("1st/3rd", "KeyC"),
+      // Last, so a thumb reaching for it does not sit over the action buttons —
+      // and present at all, because on a phone there is no ? key to press.
+      about:  mk("about", "about"),
     };
     document.body.appendChild(bar);
 

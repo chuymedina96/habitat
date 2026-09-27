@@ -61,7 +61,12 @@
   .pacc { font-size:10px; color:#5f7266; text-align:right; }
   #fps { position:fixed; top:10px; right:14px; font-size:11px; color:#4e5f55; }
   #title { position:fixed; top:10px; left:16px; font-size:12px; letter-spacing:2px;
-    color:#5d7264; font-weight:700; }
+    color:#5d7264; font-weight:700; z-index:5; }
+
+  /* Full window here; a band on a phone. Everything else is positioned against
+     --stage-h so the split lives in exactly one place. */
+  #stage { position:fixed; inset:0; z-index:0; overflow:hidden; }
+  #stage > canvas { display:block; width:100%; height:100%; }
 
   /* ── the touch controls ───────────────────────────────────────────────
      Built by touch.js only on a coarse-pointer device, so these rules never
@@ -80,8 +85,10 @@
   .tb.bad.hit { background:#5a2f2f; }
 
   /* Held pads, bottom corners, thumb-sized and out of the way of the panel. */
+  /* Over the garden, never over the panel — a thumb pad covering the readout is
+     the readout not existing. Positioned from the split, so it follows it. */
   #touchpads { position:fixed; display:none; z-index:30; right:12px;
-    bottom:calc(env(safe-area-inset-bottom, 0px) + 12px); gap:10px; }
+    top:calc(var(--stage-h, 100vh) - 88px); gap:10px; }
   #touchpads[hidden] { display:none !important; }
   .pad { width:76px; height:76px; border-radius:50%; border:1px solid #2c3a32;
     background:rgba(20,28,23,.86); color:#bdcdc2; font:600 12px/1 -apple-system,sans-serif;
@@ -97,19 +104,43 @@
      column, its own scroll, and tall enough to read in. The garden stays
      visible above it because watching the thing move is the entire point, and
      a panel that covers the world explains a world you can no longer see. */
-  @media (max-width: 820px) {
+  @media (max-width: 820px),
+         (max-height: 560px) and (orientation: landscape) {
     /* iOS inflates text in landscape without this, which breaks every
        carefully-sized panel at once. */
     html { -webkit-text-size-adjust: 100%; }
     #touchbar { display:flex; }
     #touchpads { display:flex; }
-    #title { top:auto; bottom:6px; left:10px; font-size:10px; opacity:.55; z-index:5; }
-    #fps { top:auto; bottom:6px; right:10px; font-size:10px; opacity:.55; z-index:5; }
+    /* Pinned just inside the bottom of the garden, not the bottom of the screen,
+       which is now the panel. */
+    #title { top:calc(var(--stage-h) - 19px); bottom:auto; left:12px;
+      font-size:10px; opacity:.5; }
+    #fps { top:calc(var(--stage-h) - 19px); bottom:auto; right:12px;
+      font-size:10px; opacity:.5; }
+    body:has(#hud.hidden) #title, body:has(#hud.hidden) #fps { top:auto; bottom:8px; }
 
-    #hud { max-height:62vh; padding:10px 14px
-             calc(env(safe-area-inset-bottom, 0px) + 96px);
+    /* The one number that decides the split. Everything below derives from it. */
+    :root { --stage-h: 44vh; }
+
+    /* The garden stops being a backdrop and becomes the top panel. It was
+       full-screen with the HUD laid over it, which on a phone meant the panel
+       covered most of the world — the explanation on top of the thing being
+       explained. */
+    #stage { top:0; bottom:auto; height:var(--stage-h);
+      border-bottom:1px solid #1e2a22; }
+
+    /* And the panel takes the rest, rather than floating over the garden. No
+       max-height: it is bounded by top and bottom now, and scrolls inside. */
+    #hud { top:var(--stage-h); bottom:0; max-height:none;
+      padding:10px 14px calc(env(safe-area-inset-bottom, 0px) + 16px);
       gap:18px; flex-direction:column; flex-wrap:nowrap;
       overscroll-behavior:contain; }
+
+    /* Hiding the panel should give the garden the whole screen, or the gesture
+       only reveals empty space where the panel used to be. */
+    body:has(#hud.hidden) #stage { height:100%; border-bottom:none; }
+    body:has(#hud.hidden) #touchpads {
+      top:auto; bottom:calc(env(safe-area-inset-bottom, 0px) + 16px); }
     /* Every column was competing for width with flex bases up to 560px. In one
        column they simply take the width they are given. */
     #hud > .col { flex:0 0 auto !important; max-width:100% !important;
@@ -157,8 +188,10 @@
 
   /* Landscape on a phone: almost no vertical room, so the sheet has to give
      most of it back to the garden or you are reading a panel over a letterbox. */
-  @media (max-width: 920px) and (orientation: landscape) and (max-height: 520px) {
-    #hud { max-height:78vh; }
+  @media (max-height: 560px) and (orientation: landscape) {
+    /* Almost no vertical room, and a letterboxed garden is worse than a short
+       one, so the split shifts toward the world and the panel scrolls harder. */
+    :root { --stage-h: 56vh; }
     #touchbar { padding-top:calc(env(safe-area-inset-top, 0px) + 4px);
       padding-bottom:4px; }
     .pad { width:62px; height:62px; }
@@ -166,6 +199,11 @@
 </style>
 </head>
 <body>
+<!-- The garden's viewport. Full window on a desktop, a sized band on a phone —
+     the renderer follows this element's box, so the split is a CSS question and
+     there is no device branch in the JS. -->
+<div id="stage"></div>
+
 <div id="title">E D E N</div>
 <div id="fps">–</div>
 
@@ -291,7 +329,8 @@
     <b>W A S D</b> move &nbsp; <b>mouse</b> look<br/>
     <b>C</b> first / third person<br/>
     <b>TAB</b> switch &nbsp; <b>E</b> take control<br/>
-    <b>H</b> hide panel &nbsp; <b>SPACE</b> eat<br/><b>M</b> mic &nbsp; <b>G</b> good &nbsp; <b>N</b> no<br/><b>T</b> turbo ×8 &nbsp; <b>R</b> reset evolution<br/><b>V</b> thoughts aloud &nbsp; <b>B</b> mute &nbsp; <b>L</b> AI narration<br/><b>SHIFT</b> push a stone (needs both)<br/><b>F</b> pick up / drop a branch (alone is fine)<br/><b>P</b> planner swaps creature &nbsp; <b>O</b> planner on/off<br/><b>K</b> copy log &nbsp; <b>J</b> clear log
+    <b>H</b> hide panel &nbsp; <b>SPACE</b> eat<br/><b>M</b> mic &nbsp; <b>G</b> good &nbsp; <b>N</b> no<br/><b>T</b> turbo ×8 &nbsp; <b>R</b> reset evolution<br/><b>V</b> thoughts aloud &nbsp; <b>B</b> mute &nbsp; <b>L</b> AI narration<br/><b>SHIFT</b> push a stone (needs both)<br/><b>F</b> pick up / drop a branch (alone is fine)<br/><b>P</b> planner swaps creature &nbsp; <b>O</b> planner on/off<br/><b>K</b> copy log &nbsp; <b>J</b> clear log<br/>
+    <b>?</b> <a href="#" id="about-link" style="color:#9db0a4">what is all this?</a>
   </div>
 </div>
 

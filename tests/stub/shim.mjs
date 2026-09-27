@@ -13,7 +13,12 @@ const el = () => ({
     set fillStyle(v){}, set strokeStyle(v){}, set lineWidth(v){},
     set font(v){}, set textAlign(v){},
   }),
-  appendChild(){}, addEventListener(){}, classList:{toggle(){}},
+  appendChild(){}, addEventListener(){}, removeEventListener(){},
+  // A full classList: the explainer opens itself on a first visit, and
+  // localStorage is empty here, so add/contains run on every test pass.
+  classList:{ toggle(){}, add(){}, remove(){}, contains: () => false },
+  setAttribute(){}, getAttribute: () => null, scrollTop:0, dataset:{},
+  hidden:false, offsetWidth:560, clientWidth:560, clientHeight:176,
   style:{}, textContent:"", innerHTML:"", children:[],
   querySelector: () => el(), width:0, height:0,
 });
@@ -23,8 +28,9 @@ globalThis.screen = { orientation: { angle: 0 } };
 globalThis.window = { innerWidth:1440, innerHeight:900, devicePixelRatio:2,
   speechSynthesis:{ speak(){}, cancel(){}, speaking:false },
   addEventListener(){}, location:{} };
-globalThis.document = { body: el(), createElement: () => el(),
-  getElementById: () => el(), addEventListener(){}, hidden:false };
+globalThis.document = { body: el(), head: el(), createElement: () => el(),
+  getElementById: () => el(), querySelector: () => el(),
+  addEventListener(){}, hidden:false };
 Object.defineProperty(globalThis, "navigator", {
   value: { language: "en-US" }, configurable: true });
 Object.defineProperty(globalThis, "performance", {
