@@ -13,7 +13,8 @@ const el = () => ({
     set fillStyle(v){}, set strokeStyle(v){}, set lineWidth(v){},
     set font(v){}, set textAlign(v){},
   }),
-  appendChild(){}, addEventListener(){}, removeEventListener(){},
+  appendChild(){}, append(){}, prepend(){}, remove(){},
+  addEventListener(){}, removeEventListener(){},
   // A full classList: the explainer opens itself on a first visit, and
   // localStorage is empty here, so add/contains run on every test pass.
   classList:{ toggle(){}, add(){}, remove(){}, contains: () => false },

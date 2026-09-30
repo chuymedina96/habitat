@@ -233,6 +233,11 @@ export class Planner {
       w.stonesPlaced(),
       w.otherDist(c) < 6 ? "near" : "far",
       w.nearestStone(c) ? "stone" : "-",
+      // A partner arriving at the shared stone is the single most decision-
+      // changing event in this world, and the signature did not notice it — so
+      // the answer could be up to nine seconds stale, which for a simultaneous
+      // act is the same as never.
+      w.coop?.(c)?.theyAreThere ? "HELP" : "alone",
       w.carrying(c) ? "holding" : "empty",
       w.pileCount(),
       (c.pendingFirsts || []).length ? "NEW" : "-",
@@ -257,6 +262,11 @@ export class Planner {
       raining: w.raining(), sheltered: !!c.sheltered,
       stonesPlaced: w.stonesPlaced(), stoneCount: w.stoneCount(),
       stoneDist: w.nearestStone(c) ? `${w.stoneDist(c).toFixed(0)}m` : "none in reach",
+      // Whether the other one is AT the stone that matters, this instant. Without
+      // this the planner was asked to coordinate a simultaneous act while being
+      // told only how far away its partner was in general — it could intend to
+      // cooperate and never learn whether cooperation was currently possible.
+      coop: w.coop?.(c) ?? null,
       otherDist: `${w.otherDist(c).toFixed(0)}m`,
       otherDoing: w.otherDoing(c),
       // Distances and bearings, not booleans. "food: yes" tells a planner
@@ -386,7 +396,13 @@ export class Planner {
       case "approach_human": target = w.human(); break;
       case "follow_other":   target = w.other(c)?.group.position ?? null; break;
       case "push_stone": {
-        const st = w.nearestStone(c) || w.anyUnplacedStone();
+        // The SHARED stone, not whichever one happens to be nearest.
+        //
+        // Nearest-first meant two creatures could both choose to cooperate and
+        // still never meet: one stops at the stone it passed, the other is at the
+        // stone it aimed for, both push, nothing moves. A convention both resolve
+        // identically is the whole fix.
+        const st = w.sharedStone?.() ?? (w.nearestStone(c) || w.anyUnplacedStone());
         if (st) {
           target = st.mesh.position;
           // Push only once actually in reach. Pushing at nothing wastes the

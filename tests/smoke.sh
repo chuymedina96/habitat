@@ -54,3 +54,9 @@ node "$HERE/touch_test.mjs" || exit 1
 # as a bonus and ranked gpt-5-mini above gpt-6-astra — the exact inversion of its
 # purpose, and invisible without this.
 python3 "$HERE/model_pick_test.py" || exit 1
+
+# ── is evolution selecting anything at all? ─────────────────────────────────
+# It was not, for weeks, and the generation counter rose the whole time — which
+# is exactly why nobody noticed. A frozen selection loop looks identical to a
+# working one from the outside.
+node "$HERE/evolution_test.mjs" || exit 1

@@ -1973,6 +1973,39 @@ const world = {
   stonesPlaced, stoneCount: () => STONE_COUNT,
   nearestStone: (c) => stoneUnderHands(c),
   anyUnplacedStone: () => stones.find((st) => !st.placed) || null,
+
+  // The stone BOTH of them should be at.
+  //
+  // A stone only moves while two creatures push the same one in the same tick,
+  // and drive() was choosing per creature: stoneUnderHands(c) first, which only
+  // answers once you are already in reach. So a creature walking to stone 0 that
+  // happened to pass within 4.5m of stone 1 would stop and push stone 1, alone,
+  // indefinitely — while its partner stood at stone 0 doing exactly the same
+  // thing. Two creatures both correctly choosing "cooperate" and never meeting.
+  //
+  // Array order is an arbitrary rule, and arbitrary is the point: both of them
+  // resolve it the same way without needing to agree, which is what a convention
+  // is for. It does not solve the task — they still both have to CHOOSE to push,
+  // at the same time — it just stops the accident.
+  sharedStone: () => stones.find((st) => !st.placed) || null,
+
+  /** Is help actually here, at the stone that matters, right now? */
+  coop: (c) => {
+    const st = stones.find((x) => !x.placed);
+    if (!st) return { done: true };
+    const o = crew.find((x) => x !== c);
+    const me = c.group.position.distanceTo(st.mesh.position);
+    const them = o && o.alive
+      ? o.group.position.distanceTo(st.mesh.position) : Infinity;
+    return {
+      done: false,
+      mine: me, theirs: them,
+      iAmThere: me <= PUSH_RANGE,
+      theyAreThere: them <= PUSH_RANGE,
+      theyArePushing: !!(o && o.alive && o.pushing > 0.25
+                         && stoneUnderHands(o) === st),
+    };
+  },
   stoneDist: (c) => {
     let best = Infinity;
     for (const st of stones) {
@@ -2121,7 +2154,23 @@ const plannedCreature = () => crew.find(isPlanned) ?? null;
 // why they are left to evolve and be measured afterwards instead.
 const TEACH_MASK = [1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0];
 const teachTarget = new Float32Array(N_OUT);
-const agreeLog = [];              // bounded; rolling agreement with the teacher
+const agreeLog = [];              // bounded; rolling agreement, BOTH creatures
+
+// Agreement per creature, not pooled.
+//
+// One shared array meant Adam's imitation and Eve's were averaged into a single
+// number, so there was no way to tell which network was learning better — and
+// therefore nothing to select on. Under a planner that is the ONLY thing worth
+// selecting on, so it has to be per brain. A running sum rather than a list: the
+// mean over a whole generation is what selection wants, and it costs two floats.
+function noteAgreement(c, a) {
+  c.agSum = (c.agSum || 0) + a;
+  c.agN = (c.agN || 0) + 1;
+}
+/** Mean imitation accuracy this generation, or null before it means anything. */
+function agreementOf(c) {
+  return (c.agN || 0) < 30 ? null : c.agSum / c.agN;
+}
 
 function learnFromPlanner(c, act, goal) {
   teachTarget[0] = Math.max(-1, Math.min(1, act.forward));
@@ -2141,6 +2190,7 @@ function learnFromPlanner(c, act, goal) {
   const agreement = Math.max(0, 1 - Math.sqrt(err / 4));
   agreeLog.push(agreement);
   if (agreeLog.length > 600) agreeLog.shift();
+  noteAgreement(c, agreement);
 
   c.brain.learn(teachTarget, TEACH_MASK, 0.015);
   c.taught = (c.taught || 0) + 1;
@@ -2267,7 +2317,24 @@ const TREE_PENALTY = 160;
 const brokeLog = [];
 let generation = 0;
 let bestBrain = null, bestFitness = 0;
-const GEN_SECONDS = 45;
+// Crowned by imitation rather than by world fitness — see nextGeneration. Kept
+// apart from bestFitness because the two are different quantities on different
+// scales and a single "best" across both would be meaningless.
+let bestAgree = 0;
+// A generation has to be longer than the task it is selecting for.
+//
+// At 45 seconds it was not. The shelter needs three stones, each moved only while
+// both creatures push it together, plus six branches fetched one at a time — and
+// the creatures also have to eat and drink to stay alive. Forty-five seconds is
+// barely two planning decisions each. Selection was therefore acting almost
+// entirely on who happened to find food, because nothing else could finish inside
+// a lifetime, and the cooperative task the world was built around was structurally
+// out of reach.
+//
+// The stones and the branch pile persist across generations, so progress is
+// cumulative — but the CREDIT for it resets, which means a generation that was
+// too short to place a stone could never be selected for trying.
+const GEN_SECONDS = 150;
 let genClock = 0;
 
 // Survives a reload, so leaving it running overnight is worth something.
@@ -2301,15 +2368,45 @@ function saveBest() {
 }
 
 function nextGeneration() {
-  const champ = crew.reduce((a, b) => (b.fitness > a.fitness ? b : a));
-  // Only crown a brain that actually EARNED the score.
+  // ── what did the NETWORK actually do? ────────────────────────────────
   //
-  // While the planner drives, fitness measures GPT's decisions, so cloning the
-  // highest-scoring creature's weights kept or discarded networks for work they
-  // did not do. The learning that matters under a planner is distillation, not
-  // selection, so leave bestBrain alone rather than poisoning it with noise.
-  const earnedIt = !champ.wasPlanned;
-  if (earnedIt && champ.fitness > bestFitness) {
+  // This was the bug that froze evolution completely, and it was invisible
+  // because generations kept ticking over and the label kept counting up.
+  //
+  // `earnedIt = !champ.wasPlanned` was correct in its reasoning and fatal in
+  // practice: under a planner, world fitness measures the PLANNER's decisions,
+  // so selecting weights on it credits a network for work it did not do. True.
+  // But both creatures are planned by default, so earnedIt was false on every
+  // single generation, bestBrain never updated, bestFitness never rose, and what
+  // remained was clone-and-mutate with no selection at all. A random walk with
+  // the word "evolution" on it.
+  //
+  // The way out is to stop asking the wrong question. Under a planner the
+  // network was not idle — it read the same world every frame, committed to an
+  // action, and was told the answer. How WELL it predicted its teacher is a real
+  // measurement of a real thing the network did, and selecting on that credits
+  // exactly the right system. So:
+  //
+  //   planner driving  -> select on imitation accuracy
+  //   reflex only      -> select on world fitness, as before
+  //
+  // The two are kept in separate records because they are different quantities
+  // on different scales, and crowning across them would be comparing a score in
+  // metres against one in kilograms.
+  const planned = crew.some((c) => c.wasPlanned);
+  const score = (c) => planned ? (agreementOf(c) ?? 0) : c.fitness;
+  const champ = crew.reduce((a, b) => (score(b) > score(a) ? b : a));
+
+  if (planned) {
+    const ag = agreementOf(champ);
+    if (ag !== null && ag > bestAgree) {
+      bestAgree = ag;
+      bestBrain = champ.brain.clone();
+      saveBest();
+      logEvent("world", `best imitation ${(ag * 100).toFixed(1)}%`,
+               `${champ.name}'s network is predicting the planner better than any before it`);
+    }
+  } else if (champ.fitness > bestFitness) {
     bestFitness = champ.fitness;
     bestBrain = champ.brain.clone();
     saveBest();
@@ -2319,8 +2416,20 @@ function nextGeneration() {
   logEvent("world", `generation ${generation}`,
            `best ${Math.round(bestFitness)} · champ ${Math.round(champ.fitness)}`);
   const source = bestBrain || champ.brain;
+  // Mutation scaled to what else is teaching this network.
+  //
+  // The default perturbs 10% of weights by ±0.22 — about 2,900 of them, by a lot.
+  // Against behavioural cloning at lr 0.015 per frame that is a sledgehammer: a
+  // generation's worth of distillation was being flattened every 45 seconds, so
+  // the two learning mechanisms were fighting and mutation was winning. When a
+  // teacher is present, mutation's job shrinks to exploring around what the
+  // teacher has already established, not overwriting it.
+  const taught = crew.some((c) => (c.taught || 0) > 100);
   crew.forEach((c, i) => {
-    c.brain = i === 0 ? source.clone() : source.clone().mutate();
+    c.brain = i === 0 ? source.clone()
+            : taught ? source.clone().mutate(0.04, 0.05)
+                     : source.clone().mutate();
+    c.agSum = 0; c.agN = 0;
     c.alive = true;
     c.age = 0; c.eaten = 0; c.drunk = 0; c.tree = false;
     c.helped = 0; c.obeyed = 0; c.commands = 0;
@@ -2926,6 +3035,72 @@ function updateHud(c, fwd, turn, eat) {
     : "listening…";
   if (speaking) hearing.textContent += "  · speaking";
   hearing.style.color = recent ? "#e8c86a" : ears.listening ? "#6fc98a" : "#61735f";
+
+  // ── what your voice is actually doing to the network ──────────────────
+  //
+  // The whole honesty claim about speech rests on one thing: your words arrive as
+  // INPUT NEURONS, not as a command. That was asserted in the README, asserted in
+  // the explainer, and nowhere visible on screen — so a viewer had to take it on
+  // faith, which is the one thing this project is not supposed to ask of anybody.
+  //
+  // These are the 7 word channels, live. Each bar is that channel's activation
+  // this frame: it spikes to 1.0 when a word is recognised, then decays with a
+  // ~2s half-life, and you can watch the creature act while it is still lit. A
+  // channel at zero is a word the network cannot currently hear.
+  //
+  // The decay is the part worth seeing. A single-frame spike would be invisible
+  // to a network with no memory and the creature would have no time to act on it,
+  // which is why the signal persists — and watching it fade is watching the
+  // window in which your voice can still change anything.
+  const sigBox = document.getElementById("signals");
+  if (sigBox) {
+    if (!sigRows.length) buildSignalRows(sigBox);
+    const heard = ears.heard;
+    let loudest = 0;
+    for (let i = 0; i < heard.length; i++) loudest = Math.max(loudest, heard[i]);
+    for (let i = 0; i < sigRows.length; i++) {
+      const v = Math.min(1, heard[i]);
+      const r = sigRows[i];
+      r.bar.style.width = `${(v * 100).toFixed(0)}%`;
+      // Lit channels are gold; silent ones recede rather than vanishing, so the
+      // vocabulary is always legible even when nothing is arriving.
+      r.bar.style.background = v > 0.02 ? "#e8c86a" : "#243029";
+      r.val.textContent = v > 0.005 ? v.toFixed(2) : "–";
+      r.row.style.opacity = v > 0.02 ? "1" : "0.45";
+    }
+    const note = document.getElementById("signals-note");
+    if (note) {
+      note.textContent = loudest > 0.02
+        ? `arriving now — ${(loudest * 100).toFixed(0)}% strength, fading over ~2s`
+        : (ears.lastMiss
+            ? `"${ears.lastMiss}" reached no channel — it heard a sound it cannot decode`
+            : "silent — say come, stop, eat, follow, no, good or don't");
+      note.style.color = loudest > 0.02 ? "#e8c86a" : "#5f7266";
+    }
+  }
+}
+
+// The 7 channels, built once. Labels come from WORDS so they cannot drift out of
+// step with what the network is actually wired to receive.
+const sigRows = [];
+function buildSignalRows(box) {
+  box.innerHTML = "";
+  for (const w of WORDS) {
+    const row = document.createElement("div");
+    row.className = "sigrow";
+    const label = document.createElement("span");
+    label.textContent = w;
+    const track = document.createElement("span");
+    track.className = "sigtrack";
+    const bar = document.createElement("i");
+    track.appendChild(bar);
+    const val = document.createElement("span");
+    val.className = "sigval";
+    val.textContent = "–";
+    row.append(label, track, val);
+    box.appendChild(row);
+    sigRows.push({ row, bar, val });
+  }
 }
 
 // ── loop ─────────────────────────────────────────────────────────────────

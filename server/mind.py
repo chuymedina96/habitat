@@ -527,6 +527,34 @@ def check_models():
         print(f"  planner   {PLAN_MODEL} confirmed   ({why})", flush=True)
 
 
+def _coop_line(c):
+    """Whether a second pair of hands is actually present, in plain words.
+
+    A stone moves only while both creatures push it in the same tick, and the
+    planner was being asked to coordinate that while told nothing more than how
+    far away its partner was in general. It could intend to cooperate and have no
+    way to know whether cooperation was possible this second. This is the one fact
+    that makes a simultaneous act decidable.
+    """
+    if not isinstance(c, dict) or c.get("done"):
+        return ""
+    if c.get("theyArePushing") and c.get("iAmThere"):
+        return ("THE STONE: you are both at it and the other one IS PUSHING. "
+                "Push now — it moves only while you both push together.\n")
+    if c.get("theyAreThere") and c.get("iAmThere"):
+        return ("THE STONE: you are BOTH standing at it right now. This is the "
+                "moment — choose push_stone.\n")
+    if c.get("theyAreThere"):
+        return (f"THE STONE: the other one is AT it, waiting. You are "
+                f"{c.get('mine', 0):.0f}m away. Get there and push.\n")
+    if c.get("iAmThere"):
+        return (f"THE STONE: you are at it, the other one is {c.get('theirs', 0):.0f}m "
+                f"away. Pushing alone does nothing at all — say something that "
+                f"brings them over, or do something useful while you wait.\n")
+    return (f"THE STONE: neither of you is at it (you {c.get('mine', 0):.0f}m, "
+            f"them {c.get('theirs', 0):.0f}m). It needs you both.\n")
+
+
 class RateLimited(Exception):
     """Distinct from a real failure, so the UI can say "busy" instead of "broken"."""
 
@@ -985,6 +1013,12 @@ class Handler(SimpleHTTPRequestHandler):
                 + (", ".join(f"{h.get('goal')} ({h.get('when')})"
                              for h in (st.get('recent') or [])) or "nothing yet")
             )
+            # Whether a second pair of hands is actually at the stone, right now.
+            # Placed first among the appended blocks because it is the only one
+            # that can make an action possible or impossible this second.
+            coop = _coop_line(st.get("coop"))
+            if coop:
+                prompt += "\n" + coop.rstrip()
             # What it has learned, measured. Separated and labelled rather than
             # folded into the state block, because these are facts about its own
             # past and everything above is a fact about right now — running them
