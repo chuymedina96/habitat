@@ -170,8 +170,20 @@ class Store:
             self.conn.execute("PRAGMA synchronous=NORMAL")
 
     def _sql(self, q):
-        """SQLite wants ?, Postgres wants %s. One dialect in the source."""
-        return q if self.kind == "sqlite" else q.replace("?", "%s")
+        """SQLite wants ?, Postgres wants %s. One dialect in the source.
+
+        The subtlety that crashed the app: psycopg scans for % as a placeholder
+        marker, so a literal percent in the SQL is a syntax error. LIKE '%SHELTER%'
+        became "only '%s', '%b', '%t' are allowed as placeholders, got '%S'" — and
+        SQLite, which has no such rule, ran the identical statement happily. A
+        dialect difference that only one dialect can see.
+
+        So literal % is doubled FIRST, then ? becomes %s. Doing it the other way
+        round would double the placeholders we had just written.
+        """
+        if self.kind == "sqlite":
+            return q
+        return q.replace("%", "%%").replace("?", "%s")
 
     def _migrate(self):
         with self.lock:
@@ -181,6 +193,19 @@ class Store:
             if self.kind == "sqlite":
                 self.conn.commit()
 
+    def _run(self, cur, q, args):
+        """Execute, passing no parameter sequence when there are no parameters.
+
+        psycopg only scans the statement for placeholders when params are supplied,
+        so a statement with none is safest sent with none — belt as well as braces
+        alongside the escaping in _sql.
+        """
+        if args:
+            cur.execute(self._sql(q), args)
+        else:
+            # Still escaped: a literal % is invalid to psycopg's parser regardless.
+            cur.execute(self._sql(q))
+
     def ok(self):
         return self.conn is not None
 
@@ -189,7 +214,7 @@ class Store:
             return None
         with self.lock:
             cur = self.conn.cursor()
-            cur.execute(self._sql(q), args)
+            self._run(cur, q, args)
             if self.kind == "sqlite":
                 self.conn.commit()
             return cur
@@ -200,7 +225,7 @@ class Store:
             return []
         with self.lock:
             cur = self.conn.cursor()
-            cur.execute(self._sql(q), args)
+            self._run(cur, q, args)
             cols = [d[0] for d in cur.description]
             return [dict(zip(cols, r)) for r in cur.fetchall()]
 

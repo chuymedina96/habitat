@@ -152,5 +152,32 @@ ok("sqlite on a platform is flagged ephemeral", S.totals()["ephemeral"] is True)
 del os.environ["PORT"]
 ok("and not flagged locally", S.totals()["ephemeral"] is False)
 
+print("\n  THE DIALECT TRANSLATION, WHICH CRASHED PRODUCTION\n")
+# The bug: psycopg scans for % as a placeholder marker, so LIKE '%SHELTER%' is a
+# syntax error to it — "only '%s', '%b', '%t' are allowed as placeholders, got
+# '%S'" — while SQLite ran the identical statement happily. A dialect difference
+# only one dialect can see, which is exactly what a single-backend test suite
+# cannot catch. These assertions test the translation itself, so the Postgres path
+# is covered without needing a Postgres to point at.
+_was = S.kind
+like = "SELECT * FROM milestones WHERE kind LIKE '%SHELTER%' AND run_id = ?"
+S.kind = "sqlite"
+ok("sqlite is left exactly as written", S._sql(like) == like)
+S.kind = "postgres"
+pg = S._sql(like)
+ok("postgres gets %s placeholders", "run_id = %s" in pg)
+ok("and literal percents are doubled", "'%%SHELTER%%'" in pg)
+ok("no single % survives outside a placeholder",
+   "%S'" not in pg.replace("%%", ""))
+# Order matters: doubling after substitution would corrupt the placeholders.
+ok("placeholders are not themselves doubled", "%%s" not in pg)
+plain = S._sql("SELECT 1 FROM runs")
+ok("a statement with neither is unchanged", plain == "SELECT 1 FROM runs")
+ok("a bare ? with no percent still converts",
+   S._sql("SELECT 1 WHERE a = ?") == "SELECT 1 WHERE a = %s")
+S.kind = _was
+# And the query that actually crashed must run on the real backend.
+ok("the crashing query runs", isinstance(S.totals().get("shelters_built"), int))
+
 print(f"\n  {passed} passed, {failed} failed\n")
 sys.exit(1 if failed else 0)
