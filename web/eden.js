@@ -9,6 +9,7 @@ import { ask, mindStatusLine, presenceLine } from "./mindclient.js";
 import { Planner } from "./planner.js";
 import { logEvent, renderLog, logAsText, clearLog } from "./eventlog.js";
 import { NetViz } from "./netviz.js";
+import { Recorder } from "./record.js";
 
 // The garden's viewport is a DOM element, not the window.
 //
@@ -1043,13 +1044,57 @@ function litCount(c) {
   return n;
 }
 
+// ── one mouth at a time ───────────────────────────────────────────────────
+//
+// sayOutLoud used to open with speechSynthesis.cancel(), which does not mean
+// "clear the queue" — it stops whatever is being spoken THIS INSTANT. So when
+// Eve's line arrived while Adam was still mid-sentence, Adam was cut off. Two
+// creatures having a conversation, each truncating the other, and the faster the
+// exchange the less of it was ever audible. speakInTurn already knew about this
+// and worked around it for the dialogue panel; the talk loop did not.
+//
+// A queue instead. Lines are spoken in the order they were said, with a beat
+// between speakers, and nothing is ever cut off. An interruption is now only
+// possible deliberately — muting, or pressing B.
+const speechQ = [];
+let speaking_ = false;
+
 function sayOutLoud(text, c) {
-  if (!window.speechSynthesis) return;
-  window.speechSynthesis.cancel();
+  if (!window.speechSynthesis || !text) return;
+  // Bounded. If speech falls behind a fast exchange, the RECENT lines are the
+  // ones worth hearing — a backlog read out three turns late is worse than
+  // silence, because it describes a situation that has already changed.
+  speechQ.push({ text, name: c?.name });
+  while (speechQ.length > 3) speechQ.shift();
+  drainSpeech();
+}
+
+function drainSpeech() {
+  if (speaking_ || muted || !speechQ.length || !window.speechSynthesis) return;
+  // The API's own flag matters too: something outside this queue may be talking,
+  // and speaking over it would reintroduce exactly the bug being fixed.
+  if (window.speechSynthesis.speaking) { setTimeout(drainSpeech, 220); return; }
+  const { text, name } = speechQ.shift();
+  speaking_ = true;
   const u = new SpeechSynthesisUtterance(text);
-  u.pitch = c.name === "Eve" ? 1.3 : 0.85;
-  u.rate = 1.0;
+  u.pitch = name === "Eve" ? 1.3 : 0.85;
+  u.rate = 0.98;
+  const done = () => {
+    speaking_ = false;
+    // A real pause between speakers. Back-to-back lines with no gap read as one
+    // voice arguing with itself rather than as two creatures talking.
+    setTimeout(drainSpeech, 650);
+  };
+  u.onend = done;
+  // onerror too, or one failed utterance wedges the queue shut forever.
+  u.onerror = done;
   window.speechSynthesis.speak(u);
+}
+
+/** Is a line still being spoken, or waiting to be? Used to pace the exchange. */
+function speechBusy() {
+  return speaking_ || speechQ.length > 0
+      || !!window.speechSynthesis?.speaking;
 }
 
 // ── the translator ───────────────────────────────────────────────────────
@@ -1685,6 +1730,12 @@ function tryDrop(c) {
     updateTent();
     logEvent("world", `${c.name} added a branch to the roof`,
              `roof ${pile.count}/${BRANCHES_NEEDED}`);
+  {
+    const ctx = { gen: generation, agreement: agreementOf(crew[0]) };
+    rec.milestone("first branch on the roof", "", ctx);
+    if (shelterDone()) rec.milestone("SHELTER COMPLETE",
+      `${stonesPlaced()} stones + ${pile.count} branches`, ctx);
+  }
     flash(`roof ${pile.count}/${BRANCHES_NEEDED}`);
   } else {
     b.mesh.position.copy(c.group.position);
@@ -1856,6 +1907,14 @@ function updateStones(dt) {
       for (const c of crew) if (c.alive) c.stonesHome++;
       logEvent("world", `stone ${n}/${STONE_COUNT} placed — together`,
                n === STONE_COUNT ? "shelter complete" : "");
+      // The first time is the data point. "They cooperated" is an anecdote; "they
+      // first cooperated at generation 13, with imitation at 39%" is a fact.
+      const ctx = { gen: generation, agreement: agreementOf(crew[0]) };
+      if (rec.milestone("first stone moved together", "", ctx)) {
+        logEvent("world", "FIRST cooperative act of the run",
+                 `generation ${generation}`);
+      }
+      if (n === STONE_COUNT) rec.milestone("all stones placed", "", ctx);
       pushLog.push({ n, at: performance.now() });
       if (pushLog.length > 12) pushLog.shift();
       flash(n === STONE_COUNT ? "shelter complete" : `stone ${n}/${STONE_COUNT} placed`);
@@ -2261,6 +2320,14 @@ let talking = false;
 
 async function converseBetween() {
   if (!plannerOn || talking) return;
+  // Wait for the last line to finish being spoken.
+  //
+  // The throttle only paced the REQUESTS, so with speech at ~4 seconds a line and
+  // a 6.5s gap, a slow utterance was still going when the next turn was fetched
+  // and queued. The conversation ran at the speed of the network rather than the
+  // speed of talking, which is what made it feel like interruption even after the
+  // queue stopped it actually being one.
+  if (!muted && speechBusy()) return;
   const pair = crew.filter((c) => c.alive);
   if (pair.length < 2) return;
   // Out of earshot is silence, not a conversation across the garden.
@@ -2316,6 +2383,9 @@ async function converseBetween() {
 const TREE_PENALTY = 160;
 const brokeLog = [];
 let generation = 0;
+// The run, on disk. See record.js for why an impression is not a measurement.
+const rec = new Recorder();
+
 let bestBrain = null, bestFitness = 0;
 // Crowned by imitation rather than by world fitness — see nextGeneration. Kept
 // apart from bestFitness because the two are different quantities on different
@@ -2353,6 +2423,7 @@ try {
     bestBrain.w1.set(saved.w1); bestBrain.b1.set(saved.b1);
     bestBrain.w2.set(saved.w2); bestBrain.b2.set(saved.b2);
     bestFitness = saved.fitness || 0;
+    bestAgree = saved.agree || 0;
     generation = saved.generation || 0;
   }
 } catch {}
@@ -2361,6 +2432,10 @@ function saveBest() {
   try {
     localStorage.setItem("eden.best", JSON.stringify({
       shape: bestBrain.shape, fitness: bestFitness, generation,
+      // Without this a reload reset the imitation record to zero, so the very
+      // next planned generation crowned whatever agreement it happened to see and
+      // overwrote a genuinely better brain with a worse one.
+      agree: bestAgree,
       w1: [...bestBrain.w1], b1: [...bestBrain.b1],
       w2: [...bestBrain.w2], b2: [...bestBrain.b2],
     }));
@@ -2411,6 +2486,19 @@ function nextGeneration() {
     bestBrain = champ.brain.clone();
     saveBest();
   }
+  // Recorded BEFORE the reset, which is the only moment the generation's own
+  // numbers still exist — everything below zeroes them.
+  rec.generation({
+    gen: generation,
+    agreement: agreementOf(champ),
+    bestAgree: planned ? bestAgree : null,
+    fitness: champ.fitness, bestFitness,
+    stones: stonesPlaced(), branches: pile.count,
+    shelterDone: shelterDone(),
+    taught: crew.reduce((n, c) => n + (c.taught || 0), 0),
+    planned,
+  });
+
   generation++;
   genClock = 0;
   logEvent("world", `generation ${generation}`,
@@ -2602,7 +2690,8 @@ addEventListener("keydown", (e) => {
     for (const pn of planners.values()) pn.lastSig = "";
     flash(plannerOn ? "planner ON" : "planner OFF — reflex only"); }
   if (e.code === "KeyB") { muted = !muted;
-    if (muted) window.speechSynthesis?.cancel();
+    if (muted) { speechQ.length = 0; speaking_ = false;
+                 window.speechSynthesis?.cancel(); }
     flash(muted ? "muted" : "unmuted"); }
   if (e.code === "KeyR") { localStorage.removeItem("eden.best");
     bestBrain = null; bestFitness = 0; generation = 0; nextGeneration(); }
@@ -2610,6 +2699,15 @@ addEventListener("keydown", (e) => {
   // ? and I both, because ? needs shift on most layouts and nobody guesses that
   // twice. The text box stops propagation, so typing "why?" never opens this.
   if (e.key === "?" || e.code === "KeyI") about.toggle();
+  // The record, as CSV, to the clipboard. The event log (K) is what HAPPENED; this
+  // is the series underneath it, which is what you can actually plot or argue with.
+  if (e.code === "KeyX") {
+    const csv = rec.asCSV();
+    navigator.clipboard?.writeText(csv).then(
+      () => flash(`copied ${rec.gens.length} generations as CSV`),
+      () => flash("clipboard blocked — the CSV is in the console"));
+    console.log(csv);
+  }
   if (e.code === "KeyG") { crew[focus].brain.reinforce(+1); flash("good"); }
   if (e.code === "KeyN") { crew[focus].brain.reinforce(-1); flash("no"); }
   if (e.code === "Tab") { e.preventDefault(); focus = (focus + 1) % crew.length; }
@@ -2863,6 +2961,20 @@ function updateHud(c, fwd, turn, eat) {
             + ` after ${taught.toLocaleString()} lessons`)
       + (recent ? `\n${recent}` : "");
   }
+
+  // ── the run, as a record ────────────────────────────────────────────────
+  //
+  // The shelter got built and there was no way to say when that became possible.
+  // This is the answer: generations recorded, imitation now against best ever,
+  // whether it is rising, the generation the rise began, and the first time each
+  // milestone happened with the imitation figure at that moment.
+  //
+  // "no sustained rise yet" is phrased as a result rather than as a wait, because
+  // it IS one — a flat line across forty generations is a finding about what 28,700
+  // parameters can learn from this teacher, and dressing it as "loading" would be
+  // the dishonest reading.
+  const rc = document.getElementById("record");
+  if (rc) rc.textContent = rec.summary();
 
   // ── what this is costing ───────────────────────────────────────────────
   //

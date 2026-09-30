@@ -60,3 +60,12 @@ python3 "$HERE/model_pick_test.py" || exit 1
 # is exactly why nobody noticed. A frozen selection loop looks identical to a
 # working one from the outside.
 node "$HERE/evolution_test.mjs" || exit 1
+
+# ── does the record tell the truth about learning? ──────────────────────────
+# This is the one place most able to manufacture a result: "learning began at
+# generation 11" is believed, printed and repeated, and wrong arithmetic looks
+# exactly as confident as right arithmetic. learningOnset was wrong twice before
+# this file existed, both times producing plausible numbers. The negative cases
+# matter most — a statistic that cannot say "nothing happened" cannot be trusted
+# when it says something did.
+node "$HERE/record_test.mjs" || exit 1
