@@ -185,6 +185,19 @@
       <figcaption id="cap-sh"></figcaption></figure>
   </section>
 
+  <section id="sec-pop">
+    <h2>Population, and who came from whom</h2>
+    <p class="note">A lineage that continues because a creature lived long enough to
+      breed is evolution; a timer that clones the leader is a stopwatch. Children
+      inherit crossed-over weights from both parents — either what those parents
+      <em>learned</em>, or only what they were <em>born</em> with, depending on how
+      the run was configured.</p>
+    <div class="legend" id="leg-pop"></div>
+    <figure><div id="ch-pop"></div>
+      <figcaption id="cap-pop"></figcaption></figure>
+    <div id="tree" style="margin-top:14px"></div>
+  </section>
+
   <section id="sec-voice">
     <h2>Is the voice worth listening to?</h2>
     <p class="note">How much better off the creature was doing what it was told than
@@ -306,7 +319,8 @@ function renderRuns() {
   const full = slots.full();
   box.innerHTML = `<table><thead><tr>
       <th class="pick"></th><th>run</th><th>net</th><th>planner</th>
-      <th>gens</th><th>best imitation</th><th>shelter</th><th>note</th>
+      <th>gens</th><th>best imitation</th><th>shelter</th>
+      <th>inherits</th><th>born</th><th>peak pop</th>
     </tr></thead><tbody>${runs.map((r) => {
       const on = slots.has(r.id);
       return `<tr class="${on ? "on" : ""}">
@@ -322,7 +336,9 @@ function renderRuns() {
         <td>${r.shelter_at_gen != null
               ? `gen ${r.shelter_at_gen}`
               : r.ever_sheltered ? "yes" : "–"}</td>
-        <td>${esc(r.note || "")}</td></tr>`;
+        <td>${esc(r.inherit || "–")}</td>
+        <td>${fmt.num(r.born)}</td>
+        <td>${fmt.num(r.peak_population)}</td></tr>`;
     }).join("")}</tbody></table>`;
   box.querySelectorAll("button[data-id]").forEach((b) =>
     b.addEventListener("click", () => toggle(b.dataset.id)));
@@ -516,6 +532,43 @@ function renderCharts() {
   document.getElementById("cap-sh").textContent = shSeries.length
     ? "Both at 100% is a finished shelter: three stones and six branches."
     : "";
+
+  // 2b — population. A count, so it gets its own axis: forcing it onto the 0-1
+  // shelter plot would be a second scale on one chart, which is the thing this
+  // layout exists to avoid.
+  const popSeries = chosen.map((r) => ({
+    id: r.id, color: colorOf(r.id), label: shortName(r.id),
+    points: (data.get(r.id)?.series || [])
+      .filter((s) => s.population != null)
+      .map((s) => ({ x: s.generation, y: s.population })),
+  })).filter((s) => s.points.length);
+  legend(document.getElementById("leg-pop"), popSeries);
+  lineChart(document.getElementById("ch-pop"), popSeries, {
+    yMin: 0, yFmt: (v) => String(Math.round(v)),
+    aria: "population by generation",
+    empty: "No population recorded yet — runs from before procreation have no such column.",
+  });
+  document.getElementById("cap-pop").textContent = popSeries.length
+    ? "Falling below two forces a reseed: one creature cannot continue a line."
+    : "";
+
+  // The tree itself, as text. A drawn tree at this size is less readable than the
+  // list, and the list is what somebody would actually quote.
+  const tree = document.getElementById("tree");
+  const rows = chosen.flatMap((r) => (data.get(r.id)?.creatures || [])
+    .map((c) => ({ ...c, run: r.id })));
+  tree.innerHTML = rows.length
+    ? `<table><thead><tr><th>born</th><th>name</th><th>parents</th>
+         <th>inherited</th>${chosen.length > 1 ? "<th>run</th>" : ""}</tr></thead>
+       <tbody>${rows.map((c) => `<tr>
+         <td>${c.born_gen === 0 ? "founder" : `gen ${c.born_gen}`}</td>
+         <td style="color:var(--ink)">${esc(c.name)}</td>
+         <td>${c.parent_a ? esc(`${c.parent_a} + ${c.parent_b}`) : "—"}</td>
+         <td>${esc(c.inherited || "")}</td>
+         ${chosen.length > 1 ? `<td><span class="swatch" style="background:${
+           colorOf(c.run)}"></span>${esc(shortName(c.run))}</td>` : ""}
+       </tr>`).join("")}</tbody></table>`
+    : `<div class="empty">Nobody has been born in the selected runs yet.</div>`;
 
   // 3 — the experiment. A difference around zero, which is why this one gets a
   // zero rule: the sign is the whole reading.

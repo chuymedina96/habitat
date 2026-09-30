@@ -27,6 +27,9 @@ const el = () => ({
 // No matchMedia, so isTouch() is false and the mobile controls stay inert here —
 // which is the desktop path and the one this test is about.
 globalThis.screen = { orientation: { angle: 0 } };
+globalThis.location = { search: "", href: "http://localhost/", protocol: "http:",
+                        hostname: "localhost" };
+globalThis.sessionStorage = { getItem: () => null, setItem(){}, removeItem(){} };
 globalThis.window = { innerWidth:1440, innerHeight:900, devicePixelRatio:2,
   speechSynthesis:{ speak(){}, cancel(){}, speaking:false },
   addEventListener(){}, location:{} };

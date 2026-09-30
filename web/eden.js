@@ -10,6 +10,8 @@ import { Planner } from "./planner.js";
 import { logEvent, renderLog, logAsText, clearLog } from "./eventlog.js";
 import { NetViz } from "./netviz.js";
 import { Recorder } from "./record.js";
+import { crossover, canMate, maturity, ADULT, nameChild, resetNames,
+         lineageOf, describeLineage } from "./lineage.js";
 
 // The garden's viewport is a DOM element, not the window.
 //
@@ -596,9 +598,32 @@ export async function loadCharacter(url) {
   return { model, mixer, clips };
 }
 
+let nextCreatureId = 0;
+
+/**
+ * The nearest living creature that is not this one.
+ *
+ * Everything used to say crew.find(x => x !== c), which is correct for exactly two
+ * and wrong for any other number: with a family it returned whoever happened to be
+ * first in the array, so a creature could be told about a sibling across the garden
+ * while standing beside its mother.
+ */
+function nearestOther(c) {
+  let best = null, bd = Infinity;
+  for (const o of crew) {
+    if (o === c || !o.alive) continue;
+    const d = o.group.position.distanceTo(c.group.position);
+    if (d < bd) { bd = d; best = o; }
+  }
+  return best;
+}
+
 class Creature {
   constructor(name, x, z, skin, cloth, hair = 0x2b1f16) {
     this.name = name;
+    // Kept, not just passed to makeBody, so a child can be coloured from its
+    // parents — a family that resembles itself needs no label to be readable.
+    this.skinColor = skin; this.clothColor = cloth; this.hairColor = hair;
     Object.assign(this, makeBody(skin, cloth, hair));
     this.group.position.set(x, groundY(x, z), z);
     scene.add(this.group);
@@ -621,6 +646,21 @@ class Creature {
     this.wasPlanned = false; this.taught = 0;
     this.touchingStone = false;
     this.treeBites = 0; this.brokeAt = null;
+    // ── where it came from ────────────────────────────────────────────
+    this.id = ++nextCreatureId;
+    this.parents = null;          // [nameA, nameB], or null for a founder
+    this.bornGen = 0;
+    this.bornAt = 0;
+    this.matedAt = -1e9;
+    this.children = 0;
+    this.inherited = "founder";
+    // The weights it was BORN with, kept alongthe ones it has learned.
+    //
+    // This is the whole experiment. The network learns twice over — within a life
+    // by imitating the planner, across lives by selection — so a child can inherit
+    // either what its parents came to know or only what they started with.
+    // Lamarckian against Darwinian, one flag, and the database compares them.
+    this.birthBrain = this.brain.clone();
     // Head-height camera anchor — this is where first person looks from, so it
     // moves with the walk bob and the view feels like a body rather than a drone.
     this.eye = new THREE.Object3D();
@@ -745,6 +785,12 @@ class Creature {
     //
     // Standing in water while it rains is worse, which gives the drink a real
     // cost during a storm instead of it being free.
+    // Size follows age. A newborn at 55% and an adult at 100% is a visible
+    // difference without making the young unreadably tiny.
+    if (this.parents) {
+      const k = 0.55 + 0.45 * this.maturity;
+      this.group.scale.setScalar(k);
+    }
     this.sheltered = isSheltered(g.position);
     const exposed = wet > 0.4 && !this.sheltered;
     if (exposed) {
@@ -755,6 +801,11 @@ class Creature {
 
     this.energy = Math.max(0, 1 - 0.4 * (this.hunger + this.thirst) - 0.2 * (1 - this.warmth));
     if (this.hunger >= 1 || this.thirst >= 1 || this.warmth <= 0) this.alive = false;
+  }
+
+  /** 0 at birth, 1 once grown. Founders are adults from the start. */
+  get maturity() {
+    return this.parents ? maturity(this.age, GROW_UP) : 1;
   }
 
   get fitness() {
@@ -789,7 +840,40 @@ class Creature {
 
 const adam = new Creature("Adam", -6, 6, 0xc9915f, 0x6f5638, 0x1f1810);
 const eve  = new Creature("Eve",   6, -5, 0xd9a679, 0x6d4f72, 0x3a2418);
+// Mutable, and mutated in place rather than reassigned — everything else holds a
+// reference to this array, so push and splice are the only safe ways to change it.
 const crew = [adam, eve];
+
+// ── population ────────────────────────────────────────────────────────────
+//
+// `generation` used to mean a stopwatch: nextGeneration() fired on a timer, wiped
+// both brains and cloned them from the leader. Nobody was born and nobody's death
+// mattered. A lineage that continues because a creature survived long enough to
+// reproduce is evolution; the timer was a stopwatch with mutation.
+//
+// Capped because every creature costs a planner lane, an API budget and a body in
+// the scene. Eight is enough for a family tree worth looking at and few enough that
+// the garden still runs.
+const POP_CAP = 8;
+const MATE_RANGE = 3.2;
+const MATE_COOLDOWN = 70;        // seconds before either parent can breed again
+const GROW_UP = 45;              // seconds from birth to a working adult
+
+// learned = Lamarckian (a life's experience is passed on)
+// born    = Darwinian  (only the starting weights breed)
+//
+// Read from the URL so a run can be configured without a rebuild, which is what
+// makes two comparable runs a link apart rather than a deploy apart.
+function readInherit() {
+  // Guarded: this runs at module scope, and the load-time test evaluates this file
+  // without a location. A config read must never be the thing that stops the module
+  // existing.
+  try {
+    return new URLSearchParams(location.search).get("inherit") === "born"
+      ? "born" : "learned";
+  } catch { return "learned"; }
+}
+const INHERIT = readInherit();
 // driving defaults to FALSE now.
 //
 // It defaulted to true, which meant you were always holding Adam — so only Eve
@@ -1932,6 +2016,10 @@ function updateStones(dt) {
       if (!c.alive) continue;
       if (c.pushing <= 0.25) continue;
       if (stoneUnderHands(c) !== st) continue;
+      // A child is not a second pair of hands. Without this a newborn standing
+      // near a stone counts as cooperation, and the one genuinely cooperative act
+      // in this world becomes something a family can fake by standing still.
+      if (c.maturity < ADULT) continue;
       hands++; c.touchingStone = true;
     }
     if (hands < 2) continue;                    // one pair of hands is not enough
@@ -2060,14 +2148,14 @@ function updateWeather(dt) {
 // P swaps which one is planned for; O turns the planner off entirely and hands
 // Adam back to his own network.
 const world = {
-  other: (c) => crew.find((o) => o !== c),
+  other: (c) => nearestOther(c),
   dist: (c, p) => c.group.position.distanceTo(p),
   otherDist: (c) => {
-    const o = crew.find((x) => x !== c);
+    const o = nearestOther(c);
     return o ? c.group.position.distanceTo(o.group.position) : 999;
   },
   otherDoing: (c) => {
-    const o = crew.find((x) => x !== c);
+    const o = nearestOther(c);
     if (!o) return "not here";
     if (!o.alive) return "dead";
     const bits = [];
@@ -2103,10 +2191,17 @@ const world = {
   coop: (c) => {
     const st = stones.find((x) => !x.placed);
     if (!st) return { done: true };
-    const o = crew.find((x) => x !== c);
+    // The nearest ADULT to the stone, not the nearest creature. A child cannot
+    // move a stone, so reporting one as help would leave the planner waiting at a
+    // stone for a push that can never come.
+    let o = null, od = Infinity;
+    for (const x of crew) {
+      if (x === c || !x.alive || x.maturity < ADULT) continue;
+      const d = x.group.position.distanceTo(st.mesh.position);
+      if (d < od) { od = d; o = x; }
+    }
     const me = c.group.position.distanceTo(st.mesh.position);
-    const them = o && o.alive
-      ? o.group.position.distanceTo(st.mesh.position) : Infinity;
+    const them = o ? od : Infinity;
     return {
       done: false,
       mine: me, theirs: them,
@@ -2333,9 +2428,12 @@ const FIRSTS = [
       p.position.distanceTo(c.group.position) < 9) },
   { key: "the cliff where water falls", test: (c) =>
       Math.abs(c.group.position.x) > SIZE * 0.34 || Math.abs(c.group.position.z) > SIZE * 0.34 },
-  { key: "the other one of its kind", test: (c) => {
-      const o = crew.find((x) => x !== c);
+  { key: "another one of its kind", test: (c) => {
+      const o = nearestOther(c);
       return o && o.group.position.distanceTo(c.group.position) < 7; } },
+  // Its own child is a genuinely different thing to meet than a peer, and it
+  // happens once.
+  { key: "a child of its own", test: (c) => c.children > 0 },
 ];
 
 function checkFirsts(c) {
@@ -2576,6 +2674,8 @@ function nextGeneration() {
     shelterDone: shelterDone(),
     taught: crew.reduce((n, c) => n + (c.taught || 0), 0),
     planned,
+    population: crew.filter((c) => c.alive).length,
+    born: births.length, died: deaths.length,
   });
 
   // Up to the database, after the row exists locally. Not awaited: bookkeeping
@@ -2585,16 +2685,49 @@ function nextGeneration() {
     shape: `${N_SENSES}x${N_HIDDEN}x${N_OUT}`,
     planModel: usage?.planModel || "", chatModel: usage?.chatModel || "",
     provider: usage?.provider || "",
+    // The experiment's own variable, on the run rather than the row: it cannot
+    // change mid-run, and two runs that differ in it are the comparison.
+    inherit: INHERIT,
+    note: `inherit=${INHERIT}`,
   }, crew.flatMap((c) => {
     const v = plannerFor(c)?.voiceRecord();
     return v ? [{ g: generation, creature: c.name, voice: v.voice,
                   own: v.own, n: v.n }] : [];
-  }));
+  }), [
+    // The founders plus everyone born, so the tree is complete even for creatures
+    // that have since died and been cleared from the scene.
+    ...crew.filter((c) => !c.parents).map(lineageOf),
+    ...births,
+  ]);
 
   generation++;
   genClock = 0;
   logEvent("world", `generation ${generation}`,
            `best ${Math.round(bestFitness)} · champ ${Math.round(champ.fitness)}`);
+  // ── a generation is a measurement, not a reset ───────────────────────
+  //
+  // It used to wipe every brain and clone them from the leader, which made sense
+  // when nothing was ever born: the timer WAS the life cycle. With real birth and
+  // death that same code destroys the thing it is supposed to be measuring — a
+  // family is erased every 150 seconds and lineage means nothing.
+  //
+  // So the population now persists across a generation boundary. Selection happens
+  // where it actually belongs: creatures that stay fed live long enough to breed,
+  // and their children carry crossed-over weights. The boundary is only for
+  // bookkeeping — crowning a champion and writing a row.
+  //
+  // The exception is collapse. One creature cannot breed and none cannot do
+  // anything, so a population that falls below two is reseeded from the best brain
+  // known. That is the only path back, and without it a run ends silently in an
+  // empty garden that still counts generations.
+  const living = crew.filter((c) => c.alive).length;
+  if (living >= 2) return;
+
+  logEvent("world", living === 0
+    ? "the garden is empty — reseeding from the best brain known"
+    : "only one left, which cannot continue a line — reseeding",
+    `generation ${generation}`);
+
   const source = bestBrain || champ.brain;
   // Mutation scaled to what else is teaching this network.
   //
@@ -2605,12 +2738,27 @@ function nextGeneration() {
   // teacher is present, mutation's job shrinks to exploring around what the
   // teacher has already established, not overwriting it.
   const taught = crew.some((c) => (c.taught || 0) > 100);
+  // Everything born is cleared away first, so a reseed starts from the two founders
+  // rather than from a crowd of dead children.
+  for (let i = crew.length - 1; i >= 0; i--) {
+    if (crew[i].parents) { scene.remove(crew[i].group); planners.delete(crew[i]);
+                           crew.splice(i, 1); }
+  }
+  focus = 0;
+  resetNames();
   crew.forEach((c, i) => {
     c.brain = i === 0 ? source.clone()
             : taught ? source.clone().mutate(0.04, 0.05)
                      : source.clone().mutate();
+    // Birth weights follow the brain. Without this a reseeded founder would carry
+    // the birthBrain of a body it no longer has, so Darwinian inheritance would
+    // breed from weights that no creature ever used.
+    c.birthBrain = c.brain.clone();
     c.agSum = 0; c.agN = 0;
-    c.alive = true;
+    c.alive = true; c.buried = false;
+    c.group.scale.setScalar(1);
+    c.parents = null; c.children = 0; c.matedAt = -1e9;
+    c.inherited = "founder";
     c.age = 0; c.eaten = 0; c.drunk = 0; c.tree = false;
     c.helped = 0; c.obeyed = 0; c.commands = 0;
     c.warmth = 1; c.sheltered = false;
@@ -2639,6 +2787,125 @@ function nextGeneration() {
   });
   for (const f of fruits) f.visible = true;
 }
+
+// ── birth ─────────────────────────────────────────────────────────────────
+//
+// A child is a real new body with a real new brain, crossed from its parents at the
+// level of hidden UNITS rather than individual weights — see lineage.js for why
+// per-weight crossover is close to noise for a network.
+//
+// The parents pay for it. Breeding costs both of them hunger and energy, so a
+// population that grows recklessly starves, and "can we afford a child" becomes a
+// real question the world answers rather than a number I picked.
+const BIRTH_COST = 0.22;
+
+function beget(a, b) {
+  const g = a.group.position;
+  // Beside the parents, not on top of them, and on the ground rather than in it.
+  const ang = Math.random() * 6.28;
+  const child = new Creature(nameChild(crew.map((c) => c.name)),
+    g.x + Math.cos(ang) * 1.4, g.z + Math.sin(ang) * 1.4,
+    // Skin and cloth mixed from the parents, so a family resembles itself on
+    // screen without anybody having to read a label.
+    mixColor(a.skinColor, b.skinColor), mixColor(a.clothColor, b.clothColor),
+    mixColor(a.hairColor, b.hairColor));
+
+  // The experiment: which weights actually breed.
+  const from = INHERIT === "born"
+    ? [a.birthBrain, b.birthBrain]
+    : [a.brain, b.brain];
+  crossover(from[0], from[1], child.brain);
+  // A little mutation on top, or a closed population converges and stops exploring.
+  child.brain.mutate(0.05, 0.08);
+  // Birth weights are what it was born with, which is now this — not its parents'.
+  child.birthBrain = child.brain.clone();
+
+  child.parents = [a.name, b.name];
+  child.bornGen = generation;
+  child.bornAt = performance.now() / 1000;
+  child.inherited = INHERIT;
+  child.age = 0;
+  // Born fed. A newborn that has to find food in its first seconds while unable to
+  // move properly simply dies, which is not a result about anything.
+  child.hunger = 0.2; child.thirst = 0.2; child.warmth = 1;
+
+  crew.push(child);
+  planners.set(child, new Planner(world));
+
+  a.matedAt = b.matedAt = performance.now() / 1000;
+  a.children++; b.children++;
+  for (const p of [a, b]) {
+    p.hunger = Math.min(1, p.hunger + BIRTH_COST);
+    p.energy = Math.max(0, p.energy - BIRTH_COST);
+  }
+
+  logEvent("world", `${child.name} was born — of ${a.name} and ${b.name}`,
+           `generation ${generation} · inherits what they ${
+             INHERIT === "born" ? "were born with" : "learned"}`);
+  rec.milestone("first birth", describeLineage(child),
+                { gen: generation, agreement: agreementOf(a) });
+  births.push(lineageOf(child));
+  if (births.length > 60) births.shift();
+  flash(`${child.name} born`);
+  return child;
+}
+
+/** Halfway between two hex colours, so a child looks like its parents. */
+function mixColor(a, b) {
+  const t = 0.5;
+  const ch = (sh) => Math.round((((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t));
+  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
+}
+
+const births = [];
+
+/** Try to pair anybody who can. One birth per tick at most. */
+function maybeBeget() {
+  if (crew.length >= POP_CAP) return;
+  const now = performance.now() / 1000;
+  const w = {
+    population: crew.filter((c) => c.alive).length, cap: POP_CAP, now,
+    cooldown: MATE_COOLDOWN, range: MATE_RANGE,
+    dist: (x, y) => x.group.position.distanceTo(y.group.position),
+  };
+  for (let i = 0; i < crew.length; i++) {
+    for (let j = i + 1; j < crew.length; j++) {
+      if (canMate(crew[i], crew[j], w) === null) {
+        beget(crew[i], crew[j]);
+        return;                 // one at a time; the rest can wait a tick
+      }
+    }
+  }
+}
+
+// ── death ─────────────────────────────────────────────────────────────────
+//
+// Dying used to set a flag and end the round early. Now a body is removed and the
+// lineage carries on without it, which is the only way a population can mean
+// anything — and the only way a death can cost something.
+function buryTheDead() {
+  for (let i = crew.length - 1; i >= 0; i--) {
+    const c = crew[i];
+    if (c.alive || c.buried) continue;
+    c.buried = true;
+    const lived = Math.round(c.age);
+    logEvent("world", `${c.name} died`,
+             `lived ${lived}s · ate ${c.eaten} · ${c.children} children`);
+    deaths.push({ name: c.name, gen: generation, age: lived,
+                  children: c.children });
+    if (deaths.length > 60) deaths.shift();
+    // The founders are never removed from the scene, because losing both leaves
+    // nothing to watch and nothing to reseed from. Everyone else is cleared away.
+    if (c.parents) {
+      scene.remove(c.group);
+      planners.delete(c);
+      crew.splice(i, 1);
+      if (focus >= crew.length) focus = 0;
+    }
+  }
+}
+
+const deaths = [];
 
 // ── ears ─────────────────────────────────────────────────────────────────
 const ears = new Ears((word, said) => {
@@ -2960,6 +3227,10 @@ function updateHud(c, fwd, turn, eat) {
   narrate(c, lw);
   // Throttled inside the client (one call per 2.5s max), so calling it every
   // HUD tick costs a map lookup and a comparison, not a request.
+  // The life cycle. Deaths first, so a birth never pairs with a corpse.
+  buryTheDead();
+  maybeBeget();
+
   converseBetween();     // throttled inside
   maybePollUsage();      // local counter; never touches the provider
   // The first sizing ran during module evaluation, when the HUD had not been
@@ -3059,6 +3330,46 @@ function updateHud(c, fwd, turn, eat) {
           : `\nthe net agrees with the planner ${(agree * 100).toFixed(0)}%`
             + ` after ${taught.toLocaleString()} lessons`)
       + (recent ? `\n${recent}` : "");
+  }
+
+  // ── the family ──────────────────────────────────────────────────────────
+  //
+  // A population is only interesting if you can see who came from whom. Names,
+  // parents and ages, and the reason nobody is breeding when nobody is — canMate
+  // returns a sentence rather than a boolean precisely so this line can exist.
+  const fam = document.getElementById("family");
+  if (fam) {
+    const living = crew.filter((c) => c.alive);
+    const L = [`${living.length} alive of ${POP_CAP} · inherits what they `
+             + `${INHERIT === "born" ? "were BORN with (Darwinian)" : "LEARNED (Lamarckian)"}`];
+    for (const c of living) {
+      const m = c.maturity;
+      L.push(`${c.name}${c.parents ? ` · of ${c.parents.join(" + ")}` : " · founder"}`
+        + ` · ${m < ADULT ? `child ${(m * 100).toFixed(0)}%` : "adult"}`
+        + (c.children ? ` · ${c.children} children` : ""));
+    }
+    // Why not, when not. A population that is not growing is the first thing
+    // anybody asks about, and this answers it from the same function that decides.
+    if (living.length >= 2 && living.length < POP_CAP) {
+      const now = performance.now() / 1000;
+      const w = { population: living.length, cap: POP_CAP, now,
+                  cooldown: MATE_COOLDOWN, range: MATE_RANGE,
+                  dist: (x, y) => x.group.position.distanceTo(y.group.position) };
+      let why = null;
+      for (let i = 0; i < living.length && !why; i++) {
+        for (let j = i + 1; j < living.length; j++) {
+          const r = canMate(living[i], living[j], w);
+          if (r === null) { why = "ready"; break; }
+          if (!why) why = r;
+        }
+      }
+      L.push(why === "ready" ? "a birth is possible right now" : `no birth: ${why}`);
+    }
+    if (deaths.length) {
+      const d = deaths[deaths.length - 1];
+      L.push(`last death: ${d.name}, lived ${d.age}s, ${d.children} children`);
+    }
+    fam.textContent = L.join("\n");
   }
 
   // ── the run, as a record ────────────────────────────────────────────────

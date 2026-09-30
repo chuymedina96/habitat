@@ -74,6 +74,7 @@ SCHEMA = [
       chat_model    TEXT,
       provider      TEXT,
       app_version   TEXT,
+      inherit       TEXT,
       note          TEXT
     )
     """,
@@ -91,8 +92,27 @@ SCHEMA = [
       shelter_done    INTEGER,
       lessons         INTEGER,
       planner_on      INTEGER,
+      population      INTEGER,
+      born            INTEGER,
+      died            INTEGER,
       recorded_at     TIMESTAMP NOT NULL,
       PRIMARY KEY (run_id, generation)
+    )
+    """,
+    # Lineage. A family tree is the point of procreation, and a tree is edges — so
+    # each row names its own parents rather than the schema implying a shape.
+    """
+    CREATE TABLE IF NOT EXISTS creatures (
+      run_id      TEXT NOT NULL,
+      creature_id INTEGER NOT NULL,
+      name        TEXT,
+      parent_a    TEXT,
+      parent_b    TEXT,
+      born_gen    INTEGER,
+      born_at     REAL,
+      inherited   TEXT,
+      recorded_at TIMESTAMP NOT NULL,
+      PRIMARY KEY (run_id, creature_id)
     )
     """,
     """
@@ -247,14 +267,15 @@ class Store:
             return rid
         self.execute(
             "INSERT INTO runs (id, started_at, last_seen_at, client, net_shape,"
-            " plan_model, chat_model, provider, app_version, note)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " plan_model, chat_model, provider, app_version, inherit, note)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (rid, now, now, str(meta.get("client") or "")[:64],
              str(meta.get("shape") or "")[:32],
              str(meta.get("planModel") or "")[:64],
              str(meta.get("chatModel") or "")[:64],
              str(meta.get("provider") or "")[:32],
              str(meta.get("version") or "")[:40],
+             str(meta.get("inherit") or "")[:16],
              str(meta.get("note") or "")[:280]))
         return rid
 
@@ -278,12 +299,14 @@ class Store:
             self.execute(
                 "INSERT INTO generations (run_id, generation, t_seconds, agreement,"
                 " best_agreement, fitness, best_fitness, stones, branches,"
-                " shelter_done, lessons, planner_on, recorded_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " shelter_done, lessons, planner_on, population, born, died,"
+                " recorded_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (rid, g, _int(r.get("t")), _float(r.get("ag")), _float(r.get("best")),
                  _int(r.get("fit")), _int(r.get("bf")), _int(r.get("st")),
                  _int(r.get("br")), _int(r.get("done")), _int(r.get("tau")),
-                 _int(r.get("planned")), _now()))
+                 _int(r.get("planned")), _int(r.get("population")),
+                 _int(r.get("born")), _int(r.get("died")), _now()))
             n += 1
         return n
 
@@ -304,6 +327,33 @@ class Store:
                  _now()))
             n += 1
         return n
+
+    def put_creatures(self, rid, rows):
+        """One row per creature ever born in this run. Idempotent per id."""
+        n = 0
+        for c in rows:
+            cid = _int(c.get("id"))
+            if cid is None:
+                continue
+            self.execute("DELETE FROM creatures WHERE run_id = ? AND creature_id = ?",
+                         (rid, cid))
+            self.execute(
+                "INSERT INTO creatures (run_id, creature_id, name, parent_a,"
+                " parent_b, born_gen, born_at, inherited, recorded_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (rid, cid, str(c.get("name") or "")[:40],
+                 str(c.get("parentA") or "")[:40] or None,
+                 str(c.get("parentB") or "")[:40] or None,
+                 _int(c.get("bornGen")), _float(c.get("bornAt")),
+                 str(c.get("inherited") or "")[:16], _now()))
+            n += 1
+        return n
+
+    def creatures(self, rid):
+        return self.query(
+            "SELECT creature_id, name, parent_a, parent_b, born_gen, inherited"
+            " FROM creatures WHERE run_id = ? ORDER BY born_gen, creature_id",
+            (rid,))
 
     def put_voice(self, rid, rows):
         n = 0
@@ -334,12 +384,17 @@ class Store:
             "   AS ever_sheltered,"
             " (SELECT MIN(generation) FROM milestones m WHERE m.run_id = r.id"
             "   AND m.kind LIKE '%SHELTER%') AS shelter_at_gen"
+            " , r.inherit,"
+            " (SELECT COUNT(*) FROM creatures c WHERE c.run_id = r.id) AS born,"
+            " (SELECT MAX(population) FROM generations g WHERE g.run_id = r.id)"
+            "   AS peak_population"
             " FROM runs r ORDER BY r.started_at DESC LIMIT ?", (limit,))
 
     def series(self, rid):
         return self.query(
             "SELECT generation, t_seconds, agreement, best_agreement, fitness,"
-            " stones, branches, shelter_done, lessons, planner_on"
+            " stones, branches, shelter_done, lessons, planner_on,"
+            " population, born, died"
             " FROM generations WHERE run_id = ? ORDER BY generation", (rid,))
 
     def voice(self, rid):

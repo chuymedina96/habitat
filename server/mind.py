@@ -804,6 +804,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "series": STORE.series(rid),
                 "milestones": STORE.milestones(rid),
                 "voice": STORE.voice(rid),
+                "creatures": STORE.creatures(rid),
             })
         if path == "/export.csv":
             rid = qs.get("id", [""])[0]
@@ -1033,6 +1034,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "generations": STORE.put_generations(rid, d.get("gens") or []),
                     "milestones": STORE.put_milestones(rid, d.get("marks") or []),
                     "voice": STORE.put_voice(rid, d.get("voice") or []),
+                    "creatures": STORE.put_creatures(rid, d.get("creatures") or []),
                 }
                 return self._send(200, {"stored": True, "run": rid, **wrote})
             except Exception as e:

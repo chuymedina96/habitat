@@ -150,6 +150,61 @@ somebody's hand.
 
 ---
 
+## Birth
+
+"Generation" used to mean a stopwatch. `nextGeneration()` fired every 150 seconds
+regardless of what had happened, wiped both brains, and cloned them from whichever
+scored higher. Nobody was born, and nobody's death mattered — dying just ended the
+round early. **A lineage that continues because a creature survived long enough to
+reproduce is evolution; a timer that clones the leader is a stopwatch with mutation
+attached.**
+
+Two fed adults standing near each other, past a cooldown and under the population
+cap, have a child. It is a real new body with a real new brain, it starts at 55% size
+and grows over 45 seconds, and until it is grown it cannot help move a stone — a
+child leaning on one is not a second pair of hands, and without that check a family
+could fake the only cooperative act in the world by standing still.
+
+Breeding **costs both parents** hunger and energy, so a population that grows
+recklessly starves. Whether they can afford a child is a question the world answers
+rather than a number I chose.
+
+A generation is now a *measurement*, not a reset: the population persists across the
+boundary, and selection happens where it belongs — creatures that stay fed live long
+enough to breed. The old reset survives only for collapse, because one creature
+cannot continue a line and none can do anything.
+
+### Crossover happens at the level of hidden units
+
+Uniform per-weight crossover is the obvious choice and it is close to noise for a
+network. Two brains that both work have no reason to use hidden unit 7 for the same
+thing — mutation permutes them arbitrarily — so mixing weight 4 of unit 7 from one
+parent with weight 5 of the same unit from the other combines halves of two unrelated
+features. That is the **competing conventions** problem, and nothing about the
+resulting child looks broken; it simply never inherits anything.
+
+A whole unit is a functional piece: its incoming weights decide what it detects, its
+outgoing weights decide what that causes. Units are taken intact, so a child inherits
+recognisable behaviours from each parent. `tests/lineage_test.mjs` asserts exactly
+that — every weight in a child is traceable to one parent, and each unit's incoming,
+bias and outgoing all come from the *same* one.
+
+### The new experiment: Lamarck or Darwin
+
+The network learns twice over — within a life by imitating the planner, across lives
+by selection. So when two creatures have a child, does it inherit what its parents
+**learned**, or what they were **born** with?
+
+```
+/                  learned — Lamarckian. A life's experience passes on.
+/?inherit=born     born    — Darwinian. Only starting weights breed.
+```
+
+One flag, recorded on the run, and the dashboard compares them. Which wins here is
+not obvious and is not something I should settle by writing a comment about it.
+
+---
+
 ## Memory
 
 Every input was instantaneous: 864 vision values, four needs, seven word channels,

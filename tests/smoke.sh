@@ -90,3 +90,11 @@ python3 "$HERE/store_test.py" || exit 1
 # silently, only with more than one on screen, and a screenshot of any single state
 # looks correct either way.
 node "$HERE/dash_test.mjs" || exit 1
+
+# ── inheritance, and the operator that is plausibly wrong ───────────────────
+# Per-weight crossover is the obvious implementation and close to noise for a
+# network: two brains that work have no reason to use hidden unit 7 for the same
+# thing, so mixing weight 4 of unit 7 from one parent with weight 5 from the other
+# combines halves of unrelated features. Nothing about the child LOOKS broken — it
+# just never inherits anything.
+node "$HERE/lineage_test.mjs" || exit 1

@@ -248,7 +248,7 @@ export class Recorder {
    * response costs a duplicate send and never a duplicate row. That asymmetry is
    * what lets this be careless about failure.
    */
-  async sync(meta = {}, voice = []) {
+  async sync(meta = {}, voice = [], creatures = []) {
     const gens = this.gens.slice(this.sentUpTo || 0);
     if (!gens.length && !voice.length && !this._marksDirty) return null;
     const upTo = this.gens.length;
@@ -264,6 +264,10 @@ export class Recorder {
           // all of them is cheaper than tracking which are new.
           marks: this.marks,
           voice,
+          // Every creature ever born in this run. Sent whole rather than as a tail:
+          // it is at most a few dozen rows and the server is idempotent per id, so
+          // tracking which are new would be more code for no saving.
+          creatures,
         }),
       });
       const d = await r.json();
