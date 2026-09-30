@@ -27,6 +27,10 @@ export const GOALS = [
   // Having both means the planner has to weigh "I can do this myself" against
   // "this needs the other one", which a single-verb world never asked of it.
   "get_branch", "carry_to_pile", "drop_it", "push_stone",
+  // Care. A child cannot feed itself, so this is the only way one grows — and it
+  // costs the adult its own reserves, which is what makes it a decision rather
+  // than a formality.
+  "feed_child",
   "go_shelter", "approach_human", "follow_other", "wait", "explore",
 ];
 
@@ -118,6 +122,9 @@ export class Planner {
       pile: w.pileCount(), stones: w.stonesPlaced(),
       otherDist: w.otherDist(c), sheltered: !!c.sheltered,
       known: c.seen ? c.seen.size : 0,
+      // Meals this creature has handed out. The outcome of feed_child is a fact
+      // about a child, so the snapshot has to carry it.
+      fedMeals: c.fed || 0,
     };
   }
 
@@ -141,6 +148,9 @@ export class Planner {
       case "go_shelter":   return b.sheltered;
       case "follow_other": return b.otherDist < a.otherDist - 2;
       case "go_look":      return b.known > a.known;
+      // Did the child actually get fed? Measured on the child's meal count, not on
+      // whether the adult walked in the right direction.
+      case "feed_child":   return b.fedMeals > a.fedMeals;
       default:             return null;          // explore, wait — unfalsifiable
     }
   }
@@ -238,6 +248,10 @@ export class Planner {
       // the answer could be up to nine seconds stale, which for a simultaneous
       // act is the same as never.
       w.coop?.(c)?.theyAreThere ? "HELP" : "alone",
+      // A child that needs feeding changes what is worth doing, and a signature
+      // that ignores it would leave the answer up to nine seconds stale — long
+      // enough for the child to have starved.
+      w.hungryChild?.(c) ? "BABY" : "-",
       w.carrying(c) ? "holding" : "empty",
       w.pileCount(),
       (c.pendingFirsts || []).length ? "NEW" : "-",
@@ -267,6 +281,7 @@ export class Planner {
       // told only how far away its partner was in general — it could intend to
       // cooperate and never learn whether cooperation was currently possible.
       coop: w.coop?.(c) ?? null,
+      child: w.hungryChild?.(c) ?? null,
       otherDist: `${w.otherDist(c).toFixed(0)}m`,
       otherDoing: w.otherDoing(c),
       // Distances and bearings, not booleans. "food: yes" tells a planner
@@ -387,6 +402,13 @@ export class Planner {
         target = w.shelter();
         if (w.dist(c, target) <= w.pileRange()) { act = "drop"; target = null; }
         break;
+      case "feed_child": {
+        const k = w.hungryChild?.(c);
+        if (!k) break;                       // nobody needs it; wander
+        target = k.pos;
+        if (w.dist(c, target) <= w.feedRange()) { act = "feed"; target = null; }
+        break;
+      }
       case "drop_it":        act = "drop"; break;
       case "eat":            target = w.nearestFruit(c); break;
       case "eat_the_tree":   target = w.tree(); break;      // the forbidden one

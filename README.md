@@ -174,6 +174,32 @@ boundary, and selection happens where it belongs — creatures that stay fed liv
 enough to breed. The old reset survives only for collapse, because one creature
 cannot continue a line and none can do anything.
 
+### A child has to be raised, not just born
+
+Growth was a timer, and that made children furniture: they grew whether anybody
+looked after them or not, so being born was the whole story and being raised was
+nothing.
+
+**A child cannot feed itself at all.** It grows only on meals an adult hands it —
+three of them — and it starves like anything else. Growth is whichever of time and
+food is further behind, so a child nobody feeds stays a child and then dies.
+
+The cost is the feature. Feeding comes out of the adult's **own** reserves; there is
+no separate supply. So care competes with self-interest every single time, and a
+creature that always feeds the baby goes hungry. An adult above 0.82 hunger cannot
+give at all, because handing over your last reserves kills both of you and that is
+not care, it is arithmetic nobody wins.
+
+**Nothing tells them to be good parents.** The prompt states the mechanics and the
+cost and stops there. A lineage that neglects its children simply has no descendants,
+and whether that pressure is enough for care to appear is the question rather than
+the assumption. `born` against `raised` is the whole reading, and a run can produce
+children and raise none.
+
+A child also cannot help move a stone. Without that check a newborn standing near one
+counts as a second pair of hands, and the only genuinely cooperative act in the world
+becomes something a family can fake by standing still.
+
 ### Crossover happens at the level of hidden units
 
 Uniform per-weight crossover is the obvious choice and it is close to noise for a

@@ -13,7 +13,8 @@
 
 import { Brain } from "../web/brain.js";
 import { crossover, canMate, maturity, ADULT, nameChild, resetNames,
-         lineageOf, describeLineage } from "../web/lineage.js";
+         lineageOf, describeLineage, needsFeeding, MEALS_TO_GROW }
+  from "../web/lineage.js";
 
 let pass = 0, fail = 0;
 const ok = (name, cond) => {
@@ -91,17 +92,43 @@ console.log("\n  A UNIT ARRIVES WHOLE, FROM ONE PARENT\n");
      Array.from(child.w1).every((v) => v === 3));
 }
 
-console.log("\n  GROWING UP\n");
-ok("a newborn has no capability", maturity(0) === 0);
-ok("maturity rises with age", maturity(20) > maturity(10));
-ok("and caps at 1", maturity(1000) === 1);
-ok("an adult is past the threshold", maturity(45) >= ADULT);
-ok("a very young creature is not", maturity(5) < ADULT);
+console.log("\n  GROWING UP TAKES TIME *AND* FOOD\n");
+// Age alone used to be enough, and it made children furniture: they grew on a timer
+// whether anybody looked after them or not, so being born was the whole story and
+// being raised was nothing. Growth is now whichever of the two is further behind.
+const FED = MEALS_TO_GROW;
+ok("a newborn has no capability", maturity(0, 0) === 0);
+ok("age alone does not grow a child", maturity(1000, 0) === 0);
+ok("food alone does not grow a child either", maturity(0, FED) === 0);
+ok("nor does food without enough time", maturity(2, FED) < ADULT);
+ok("both together do", maturity(45, FED) >= ADULT);
+ok("maturity rises with age once fed", maturity(20, FED) > maturity(10, FED));
+ok("and with food at a given age",
+   maturity(45, FED) > maturity(45, 1));
+ok("and caps at 1", maturity(1000, FED) === 1);
+ok("a half-fed child is held back by the food, not the clock",
+   Math.abs(maturity(1000, 1) - 1 / FED) < 1e-9);
+ok("a starved child never becomes an adult", maturity(1e6, 0) < ADULT);
+
+console.log("\n  WHO NEEDS FEEDING\n");
+{
+  const child = { alive: true, parents: ["Adam", "Eve"], age: 10, nourish: 0 };
+  ok("an unfed child needs feeding", needsFeeding(child) === true);
+  ok("a fed and grown one does not",
+     needsFeeding({ ...child, age: 60, nourish: FED }) === false);
+  // Founders were never children and must never be treated as ones.
+  ok("a founder never needs feeding",
+     needsFeeding({ alive: true, parents: null, age: 1, nourish: 0 }) === false);
+  ok("a dead child does not", needsFeeding({ ...child, alive: false }) === false);
+  ok("and nothing at all does not throw", needsFeeding(null) === false);
+}
 
 console.log("\n  WHO MAY BREED, AND WHY NOT\n");
 {
-  const adult = (over = {}) => ({ alive: true, age: 100, hunger: 0.3, thirst: 0.3,
-                                  warmth: 1, matedAt: -1e9, ...over });
+  // Grown because they were fed, which is now what "adult" means.
+  const adult = (over = {}) => ({ alive: true, age: 100, nourish: MEALS_TO_GROW,
+                                  hunger: 0.3, thirst: 0.3, warmth: 1,
+                                  matedAt: -1e9, ...over });
   const world = { population: 2, cap: 8, now: 1000, cooldown: 60, range: 3,
                   dist: () => 1 };
   ok("two fed adults beside each other may breed",
@@ -115,6 +142,9 @@ console.log("\n  WHO MAY BREED, AND WHY NOT\n");
   ok("a dead one is refused", canMate(adult({ alive: false }), adult(), world)
      === "one is dead");
   ok("the young are refused", canMate(adult({ age: 5 }), adult(), world) === "too young");
+  // A creature that was born but never fed enough is not an adult however old it is.
+  ok("an unfed grown-up is still too young",
+     canMate(adult({ nourish: 0 }), adult(), world) === "too young");
   ok("the hungry are refused",
      canMate(adult({ hunger: 0.9 }), adult(), world) === "not well enough fed");
   ok("the thirsty are refused",

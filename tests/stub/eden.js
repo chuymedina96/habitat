@@ -12,7 +12,8 @@ import { logEvent, renderLog, logAsText, clearLog } from "./eventlog.js";
 import { NetViz } from "./netviz.js";
 import { Recorder } from "./record.js";
 import { crossover, canMate, maturity, ADULT, nameChild, resetNames,
-         lineageOf, describeLineage } from "./lineage.js";
+         lineageOf, describeLineage, needsFeeding, MEALS_TO_GROW }
+  from "./lineage.js";
 
 // The garden's viewport is a DOM element, not the window.
 //
@@ -655,6 +656,10 @@ class Creature {
     this.matedAt = -1e9;
     this.children = 0;
     this.inherited = "founder";
+    // Meals received from an adult. A child cannot feed itself, so this is the only
+    // way it grows — and a child nobody feeds stays a child and then starves.
+    this.nourish = 0;
+    this.fedBy = null;
     // The weights it was BORN with, kept alongthe ones it has learned.
     //
     // This is the whole experiment. The network learns twice over — within a life
@@ -716,7 +721,10 @@ class Creature {
     // ── eating ───────────────────────────────────────────────────────────
     // A choice. The creature has to fire its eat output near food, which is
     // the behaviour worth evolving.
-    if (this.eatWish > 0.25) {
+    // A child cannot feed itself, which is the point: it has to be looked after.
+    // Time alone used to grow them, which made children furniture — being born was
+    // the whole story and being raised was nothing.
+    if (this.eatWish > 0.25 && this.maturity >= ADULT) {
       for (const f of fruits) {
         if (!f.visible) continue;
         if (f.position.distanceTo(g.position) < 1.6) {
@@ -806,7 +814,7 @@ class Creature {
 
   /** 0 at birth, 1 once grown. Founders are adults from the start. */
   get maturity() {
-    return this.parents ? maturity(this.age, GROW_UP) : 1;
+    return this.parents ? maturity(this.age, this.nourish, GROW_UP, MEALS_TO_GROW) : 1;
   }
 
   get fitness() {
@@ -2221,6 +2229,22 @@ const world = {
     return best;
   },
   pushRange: () => PUSH_RANGE,
+  feedRange: () => FEED_RANGE,
+  /** The nearest child needing food, with everything a decision needs. */
+  hungryChild: (c) => {
+    if (c.maturity < ADULT) return null;     // a child cannot raise a child
+    const k = anyHungryChild(c);
+    if (!k) return null;
+    return {
+      name: k.name, pos: k.group.position,
+      dist: +k.group.position.distanceTo(c.group.position).toFixed(1),
+      hunger: +k.hunger.toFixed(2),
+      meals: k.nourish || 0, needs: MEALS_TO_GROW,
+      grown: +(k.maturity * 100).toFixed(0),
+      mine: !!(k.parents && k.parents.includes(c.name)),
+      canGive: c.hunger <= 0.82,
+    };
+  },
   // The creature's own eye, as a PNG data URI. This is the same canvas shown
   // in the "what it sees" inset — the literal pixels the reflex network eats —
   // so the planner and the network are looking at the same world rather than
@@ -2677,6 +2701,9 @@ function nextGeneration() {
     planned,
     population: crew.filter((c) => c.alive).length,
     born: births.length, died: deaths.length,
+    // Children carried to adulthood, and meals handed over. Born against raised is
+    // the whole reading: a lineage can produce children and raise none.
+    raised, meals: crew.reduce((n, c) => n + (c.fed || 0), 0),
   });
 
   // Up to the database, after the row exists locally. Not awaited: bookkeeping
@@ -2890,8 +2917,14 @@ function buryTheDead() {
     if (c.alive || c.buried) continue;
     c.buried = true;
     const lived = Math.round(c.age);
+    const wasChild = !!c.parents && !c.grewUp;
     logEvent("world", `${c.name} died`,
-             `lived ${lived}s · ate ${c.eaten} · ${c.children} children`);
+             wasChild
+               ? `a child, ${(c.maturity * 100).toFixed(0)}% grown, `
+                 + `${c.nourish || 0} of ${MEALS_TO_GROW} meals — nobody fed it enough`
+               : `lived ${lived}s · ate ${c.eaten} · ${c.children} children`);
+    if (wasChild) rec.milestone("first child lost", `${c.name} starved as a child`,
+                                { gen: generation, agreement: null });
     deaths.push({ name: c.name, gen: generation, age: lived,
                   children: c.children });
     if (deaths.length > 60) deaths.shift();
@@ -2907,6 +2940,74 @@ function buryTheDead() {
 }
 
 const deaths = [];
+
+// ── feeding a child ───────────────────────────────────────────────────────
+//
+// The cost is the feature. An adult feeding a child gives up its OWN reserves —
+// there is no external food source for this — so care competes with self-interest
+// every single time, and a creature that always feeds the baby goes hungry.
+//
+// Nothing anywhere tells them to be good parents. Children simply cannot feed
+// themselves, so a lineage that neglects them has no descendants, and whether that
+// pressure is enough for care to appear is the question rather than the assumption.
+const FEED_RANGE = 2.4;
+const FEED_GIVES = 0.45;         // hunger removed from the child
+const FEED_COSTS = 0.16;         // hunger added to the adult
+let raised = 0;                  // children that reached adulthood
+
+/** The nearest child within reach that actually needs feeding. */
+function nearestHungryChild(c) {
+  let best = null, bd = Infinity;
+  for (const k of crew) {
+    if (k === c || !needsFeeding(k)) continue;
+    const d = k.group.position.distanceTo(c.group.position);
+    if (d < bd) { bd = d; best = k; }
+  }
+  return bd <= FEED_RANGE ? best : null;
+}
+
+/** Any child needing feeding, at any distance — so a planner can go to it. */
+function anyHungryChild(c) {
+  let best = null, bd = Infinity;
+  for (const k of crew) {
+    if (k === c || !needsFeeding(k)) continue;
+    const d = k.group.position.distanceTo(c.group.position);
+    if (d < bd) { bd = d; best = k; }
+  }
+  return best;
+}
+
+function tryFeed(c) {
+  if (c.maturity < ADULT) return false;      // a child cannot raise a child
+  // Nothing left to give. An adult on the edge of starving that hands over its last
+  // reserves kills itself and the child both, which is not care, it is arithmetic
+  // nobody wins.
+  if (c.hunger > 0.82) return false;
+  const baby = nearestHungryChild(c);
+  if (!baby) return false;
+
+  baby.hunger = Math.max(0, baby.hunger - FEED_GIVES);
+  baby.nourish = (baby.nourish || 0) + 1;
+  baby.fedBy = c.name;
+  c.hunger = Math.min(1, c.hunger + FEED_COSTS);
+  c.fed = (c.fed || 0) + 1;
+
+  const m = baby.maturity;
+  logEvent("world", `${c.name} fed ${baby.name}`,
+           `${baby.nourish}/${MEALS_TO_GROW} meals · ${(m * 100).toFixed(0)}% grown`
+           + ` · cost ${c.name} ${FEED_COSTS.toFixed(2)} hunger`);
+  if (m >= ADULT && !baby.grewUp) {
+    baby.grewUp = true;
+    raised += 1;
+    logEvent("world", `${baby.name} is grown`,
+             `raised by ${crew.filter((x) => x.fed).map((x) => x.name).join(" and ")
+              || baby.fedBy}`);
+    rec.milestone("first child raised to adulthood", describeLineage(baby),
+                  { gen: generation, agreement: agreementOf(baby) });
+    flash(`${baby.name} grown`);
+  }
+  return true;
+}
 
 // ── ears ─────────────────────────────────────────────────────────────────
 const ears = new Ears((word, said) => {
@@ -2959,6 +3060,8 @@ const mobile = new Mobile({
   KeyN: () => { crew[focus].brain.reinforce(-1); flash("no"); },
   KeyH: () => document.getElementById("hud").classList.toggle("hidden"),
   KeyC: () => { firstPerson = !firstPerson; },
+  KeyY: () => { const ok = tryFeed(crew[focus]);
+                flash(ok ? "fed the child" : "no child in reach"); },
   about: () => about.toggle(),
   status: (t) => { micStatus = t; micStatusAt = performance.now(); },
 });
@@ -3074,6 +3177,10 @@ addEventListener("keydown", (e) => {
       () => flash(`copied ${rec.gens.length} generations as CSV`),
       () => flash("clipboard blocked — the CSV is in the console"));
     console.log(csv);
+  }
+  if (e.code === "KeyY") {
+    const ok = tryFeed(crew[focus]);
+    flash(ok ? "fed the child" : "no child in reach to feed");
   }
   if (e.code === "KeyG") { crew[focus].brain.reinforce(+1); flash("good"); }
   if (e.code === "KeyN") { crew[focus].brain.reinforce(-1); flash("no"); }
@@ -3346,8 +3453,12 @@ function updateHud(c, fwd, turn, eat) {
     for (const c of living) {
       const m = c.maturity;
       L.push(`${c.name}${c.parents ? ` · of ${c.parents.join(" + ")}` : " · founder"}`
-        + ` · ${m < ADULT ? `child ${(m * 100).toFixed(0)}%` : "adult"}`
-        + (c.children ? ` · ${c.children} children` : ""));
+        + ` · ${m < ADULT
+            ? `child ${(m * 100).toFixed(0)}% · ${c.nourish || 0}/${MEALS_TO_GROW} meals`
+              + (c.hunger > 0.7 ? " · HUNGRY" : "")
+            : "adult"}`
+        + (c.children ? ` · ${c.children} children` : "")
+        + (c.fed ? ` · fed ${c.fed}` : ""));
     }
     // Why not, when not. A population that is not growing is the first thing
     // anybody asks about, and this answers it from the same function that decides.
@@ -3366,6 +3477,8 @@ function updateHud(c, fwd, turn, eat) {
       }
       L.push(why === "ready" ? "a birth is possible right now" : `no birth: ${why}`);
     }
+    L.push(`born ${births.length} · raised to adulthood ${raised}`
+      + (births.length && !raised ? "  — nobody has been raised yet" : ""));
     if (deaths.length) {
       const d = deaths[deaths.length - 1];
       L.push(`last death: ${d.name}, lived ${d.age}s, ${d.children} children`);
@@ -3734,6 +3847,7 @@ function tick() {
       learnFromPlanner(c, act, planner.plan?.goal);
       if (act.act === "pick") tryPickUp(c);
       else if (act.act === "drop") tryDrop(c);
+      else if (act.act === "feed") tryFeed(c);
       for (let k = 0; k < steps; k++) c.update(dt, act.forward, act.turn, 0.9);
       c.reflexWanted = out[0] > 0.25 ? "move" : out[0] < -0.1 ? "hold" : "still";
     } else {

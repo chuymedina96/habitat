@@ -84,10 +84,33 @@ export function crossover(a, b, out, rand = Math.random) {
   return { out, from };
 }
 
-/** How much of a creature's capability its age has given it yet. 0..1. */
-export function maturity(age, growUp = 45) {
+/**
+ * How grown a creature is. 0 at birth, 1 as an adult.
+ *
+ * Time AND food, whichever is further behind. Age alone was the first version and it
+ * made children furniture: they grew on a timer whether anybody looked after them or
+ * not, so being born was the whole story and being raised was nothing.
+ *
+ * A child cannot feed itself. So growth needs meals it did not get for itself, which
+ * makes care a real act with a real cost — and neglect a real outcome with a real
+ * consequence. Nothing in the prompts tells anybody to be a good parent; a lineage
+ * that does not feed its children simply does not have descendants.
+ *
+ * @param age      seconds alive
+ * @param nourish  meals received from an adult
+ */
+export function maturity(age, nourish = 0, growUp = 45, meals = 3) {
   if (!(age > 0)) return 0;
-  return Math.min(1, age / growUp);
+  return Math.max(0, Math.min(1, Math.min(age / growUp, nourish / meals)));
+}
+
+/** Meals a child needs before it can look after itself. */
+export const MEALS_TO_GROW = 3;
+
+/** Is this one too young to have got its own food? */
+export function needsFeeding(c) {
+  return !!c && c.alive && !!c.parents
+      && maturity(c.age, c.nourish || 0) < ADULT;
 }
 
 export const ADULT = 0.6;        // below this it cannot breed or move a stone
@@ -104,7 +127,9 @@ export function canMate(a, b, world) {
   if (a === b) return "same creature";
   if (!a.alive || !b.alive) return "one is dead";
   if (world.population >= world.cap) return "at the population cap";
-  if (maturity(a.age) < ADULT || maturity(b.age) < ADULT) return "too young";
+  if (maturity(a.age, a.nourish) < ADULT || maturity(b.age, b.nourish) < ADULT) {
+    return "too young";
+  }
   // Breeding while starving is how a population kills itself, and a creature with
   // nothing to spare should be finding food. Comfort is the precondition.
   const spare = (c) => c.hunger < 0.6 && c.thirst < 0.6 && c.warmth > 0.5;

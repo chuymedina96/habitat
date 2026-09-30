@@ -164,7 +164,8 @@ SCHEMA = [
 ADDED_COLUMNS = {
     "runs": [("inherit", "TEXT")],
     "generations": [("population", "INTEGER"), ("born", "INTEGER"),
-                    ("died", "INTEGER")],
+                    ("died", "INTEGER"), ("raised", "INTEGER"),
+                    ("meals", "INTEGER")],
 }
 
 
@@ -341,13 +342,14 @@ class Store:
                 "INSERT INTO generations (run_id, generation, t_seconds, agreement,"
                 " best_agreement, fitness, best_fitness, stones, branches,"
                 " shelter_done, lessons, planner_on, population, born, died,"
-                " recorded_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " raised, meals, recorded_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (rid, g, _int(r.get("t")), _float(r.get("ag")), _float(r.get("best")),
                  _int(r.get("fit")), _int(r.get("bf")), _int(r.get("st")),
                  _int(r.get("br")), _int(r.get("done")), _int(r.get("tau")),
                  _int(r.get("planned")), _int(r.get("population")),
-                 _int(r.get("born")), _int(r.get("died")), _now()))
+                 _int(r.get("born")), _int(r.get("died")),
+                 _int(r.get("raised")), _int(r.get("meals")), _now()))
             n += 1
         return n
 
@@ -435,7 +437,7 @@ class Store:
         return self.query(
             "SELECT generation, t_seconds, agreement, best_agreement, fitness,"
             " stones, branches, shelter_done, lessons, planner_on,"
-            " population, born, died"
+            " population, born, died, raised, meals"
             " FROM generations WHERE run_id = ? ORDER BY generation", (rid,))
 
     def voice(self, rid):
