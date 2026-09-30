@@ -440,8 +440,48 @@ const N_CONCEPTS = 8;
 // when the other one decides at the same moment (SPEC_SHEET_TOGETHER T2).
 const N_ACTIONS = 4;
 const N_OUT = N_ACTIONS + N_CONCEPTS;
-const N_SENSES = N_VISION + N_NEEDS + WORDS.length + N_CONCEPTS;
 const N_HIDDEN = 32;
+
+// ── memory ────────────────────────────────────────────────────────────────
+//
+// Every input the network had was instantaneous. 864 vision values, four needs,
+// seven word channels, eight signals — all of them describing this frame and
+// nothing else. So the network could not represent "I was just here", "that did
+// not work", or "the word came a second ago and I am still acting on it". Every
+// behaviour it was capable of was a reflex to a snapshot, and no amount of
+// training fixes a thing the architecture cannot express.
+//
+// The fix is the oldest one there is: feed the hidden layer back to itself. The
+// 32 hidden activations from the previous frame arrive as 32 more inputs, so this
+// frame's thought is computed partly from the last one. That is an Elman network,
+// it is four lines, and the forward pass stays one matrix multiply — which
+// matters, because a readable forward pass is the entire reason this project uses
+// numpy and not a framework.
+//
+// Worth being precise about what this does and does not give them. It is
+// short-term state, not episodic memory: they can now carry something across a
+// few seconds, which is what "I already tried that" needs. They still have no
+// memory of yesterday, and the prompts must keep saying so.
+const N_MEMORY = N_HIDDEN;
+
+// Fed back attenuated, for one reason: a recurrent loop that maintains itself
+// perfectly can lock. tanh already bounds the values to ±1 so nothing can explode
+// numerically, but a unit that drives itself hard saturates and then reports the
+// same thing forever regardless of the world — which looks exactly like a broken
+// network and is worse than having no memory at all.
+//
+// At 0.9 an unmaintained trace decays to about a third within a second, so the
+// default is forgetting; holding something longer requires the network to
+// actively write to it, which is a thing selection and distillation can shape.
+const MEM_LEAK = 0.9;
+// Hidden activations are tanh outputs in ±1, already the same magnitude as the
+// concept channels, so the gain is 1. Measured against the existing balance: 32
+// units at ~0.5 average through Xavier weights of ~sqrt(1/915) contributes ~0.53
+// of preactivation, which sits alongside a need channel rather than drowning the
+// 5.9 that vision contributes.
+const GAIN_MEM = 1.0;
+
+const N_SENSES = N_VISION + N_NEEDS + WORDS.length + N_CONCEPTS + N_MEMORY;
 const senseBuf = new Float32Array(N_SENSES);
 const heardSaying = new Float32Array(N_CONCEPTS);
 const ZERO_CONCEPTS = new Float32Array(N_CONCEPTS);
@@ -794,6 +834,17 @@ function feel(c, vision, heard, othersSaying) {
   const base = N_VISION + N_NEEDS + WORDS.length;
   for (let i = 0; i < othersSaying.length; i++) {
     senseBuf[base + i] = othersSaying[i] * GAIN_SAID;
+  }
+  // What it was thinking a moment ago.
+  //
+  // Read BEFORE think() runs, which is the only reason this needs no second
+  // buffer: aHid still holds the previous frame's activations until think()
+  // overwrites them, and think() copies the sense buffer into aIn first — so the
+  // old state is safely captured before the new one is computed.
+  const mem = N_VISION + N_NEEDS + WORDS.length + N_CONCEPTS;
+  const prev = c.brain.aHid;
+  for (let i = 0; i < N_MEMORY; i++) {
+    senseBuf[mem + i] = prev[i] * MEM_LEAK * GAIN_MEM;
   }
   return c.brain.think(senseBuf);
 }
@@ -2410,15 +2461,43 @@ let genClock = 0;
 // Survives a reload, so leaving it running overnight is worth something.
 try {
   const saved = JSON.parse(localStorage.getItem("eden.best") || "null");
-  // Adding warmth changed N_SENSES, so every brain saved before it has the
-  // wrong input width. Loading one would silently read garbage off the end of
-  // the weight array — far worse than starting over. Discard mismatches loudly
-  // rather than pretending they still fit.
+  // Grow a saved brain rather than throwing it away.
+  //
+  // Adding the 32 memory inputs changed N_SENSES from 883 to 915, and the old
+  // behaviour was to discard any brain whose width did not match — which on this
+  // change would have deleted the network that actually built the shelter. That is
+  // a real loss of the only interesting result this project has produced.
+  //
+  // It does not have to be lost. w1 is indexed [input * nHidden + hidden] and the
+  // hidden count did not change, so every old weight keeps its exact address and
+  // the new inputs are simply appended. Initialising those new weights to ZERO
+  // means the grown network computes bit-for-bit what the old one did on frame one
+  // — memory starts contributing nothing, and learning discovers what to do with
+  // it from there. Growth, not reinitialisation.
+  //
+  // Shrinking is still a discard, because dropping inputs means deciding which
+  // learned weights to destroy, and there is no honest way to choose.
   if (saved && saved.shape && saved.shape[0] !== N_SENSES) {
-    console.warn(`[eden] discarding a saved brain: it expects ${saved.shape[0]} `
-      + `senses, this world has ${N_SENSES}. Evolution restarts from scratch.`);
-    localStorage.removeItem("eden.best");
-  } else if (saved) {
+    const canGrow = saved.shape[0] < N_SENSES
+                 && saved.shape[1] === N_HIDDEN && saved.shape[2] === N_OUT
+                 && Array.isArray(saved.w1)
+                 && saved.w1.length === saved.shape[0] * N_HIDDEN;
+    if (canGrow) {
+      const added = (N_SENSES - saved.shape[0]) * N_HIDDEN;
+      saved.w1 = saved.w1.concat(new Array(added).fill(0));
+      saved.shape = [N_SENSES, N_HIDDEN, N_OUT];
+      console.info(`[eden] grew the saved brain from ${N_SENSES - added / N_HIDDEN} `
+        + `to ${N_SENSES} senses; the ${added} new weights start at zero, so it `
+        + `behaves exactly as before until it learns to use them.`);
+      logEvent("world", "saved brain grown to fit memory inputs",
+               "new weights start at zero — behaviour is unchanged until it learns");
+    } else {
+      console.warn(`[eden] discarding a saved brain: it expects ${saved.shape[0]} `
+        + `senses, this world has ${N_SENSES}, and it cannot be grown into shape.`);
+      localStorage.removeItem("eden.best");
+    }
+  }
+  if (saved && saved.shape && saved.shape[0] === N_SENSES) {
     bestBrain = new Brain(saved.shape[0], saved.shape[1], saved.shape[2]);
     bestBrain.w1.set(saved.w1); bestBrain.b1.set(saved.b1);
     bestBrain.w2.set(saved.w2); bestBrain.b2.set(saved.b2);
@@ -2779,7 +2858,7 @@ function sizeNet() {
 
 const netViz = new NetViz(netCanvas, {
   nVision: N_VISION, nNeeds: N_NEEDS, nWords: WORDS.length,
-  nConcepts: N_CONCEPTS, nHidden: N_HIDDEN,
+  nConcepts: N_CONCEPTS, nHidden: N_HIDDEN, nMemory: N_MEMORY,
 });
 sizeNet();
 

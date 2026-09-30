@@ -24,7 +24,7 @@ const TOP_OUTPUT_EDGES = 90;
 
 // Input bands. 768 vision pixels collapse to 8 spatial regions; the rest map
 // one-to-one because they are already few and individually meaningful.
-export function buildBands(nVision, nNeeds, nWords, nConcepts) {
+export function buildBands(nVision, nNeeds, nWords, nConcepts, nMemory = 0) {
   const bands = [];
   // Four bands per colour channel, kept apart. Averaging red-green together
   // with blue-yellow would mix "is there fruit" with "is there water" into one
@@ -38,6 +38,14 @@ export function buildBands(nVision, nNeeds, nWords, nConcepts) {
     bands.push({ label: w, kind: "word" });
   for (let i = 0; i < nConcepts; i++)
     bands.push({ label: "u" + i, kind: "heard" });
+  // Memory, as four bands rather than 32 nodes.
+  //
+  // These are the previous frame's own hidden activations arriving as inputs, and
+  // they are the difference between a reflex and a thought that carries. Drawn as
+  // aggregate bands for the same reason vision is: 32 more nodes at this height is
+  // a picket fence nobody can read. Four is enough to see the loop breathing.
+  if (nMemory > 0) for (let i = 0; i < 4; i++)
+    bands.push({ label: i === 0 ? "mem" : "", kind: "memory" });
   return bands;
 }
 
@@ -47,6 +55,9 @@ const KIND_COL = {
   need:   [235, 150, 110],
   word:   [235, 215, 120],
   heard:  [190, 150, 235],
+  // Its own past, coloured apart from everything else, because it is the one
+  // input that does not come from the world.
+  memory: [130, 220, 200],
 };
 
 export class NetViz {
@@ -54,7 +65,8 @@ export class NetViz {
     this.c = canvas;
     this.ctx = canvas.getContext("2d");
     this.d = dims;                         // {nVision,nNeeds,nWords,nConcepts,nHidden,nOut}
-    this.bands = buildBands(dims.nVision, dims.nNeeds, dims.nWords, dims.nConcepts);
+    this.bands = buildBands(dims.nVision, dims.nNeeds, dims.nWords,
+                            dims.nConcepts, dims.nMemory || 0);
     this.bandVal = new Float32Array(this.bands.length);
     this.pulse = 0;
     // Logical size, in CSS pixels.
@@ -77,6 +89,7 @@ export class NetViz {
   // Collapse the raw input vector into band activations.
   _fillBands(aIn) {
     const { nVision, nNeeds, nWords, nConcepts } = this.d;
+    const nMemory = this.d.nMemory || 0;
     // Two channels laid end to end in the input vector; four bands each.
     const per = nVision / 8;
     for (let b = 0; b < 8; b++) {
@@ -90,6 +103,18 @@ export class NetViz {
       this.bandVal[k++] = Math.abs(aIn[nVision + nNeeds + i]);
     for (let i = 0; i < nConcepts; i++)
       this.bandVal[k++] = Math.abs(aIn[nVision + nNeeds + nWords + i]);
+    // Memory, averaged into four bands. Without this the last 32 inputs were
+    // simply not drawn — the diagram would have claimed to show the mind while
+    // omitting the only input that is not the world.
+    if (nMemory > 0) {
+      const base = nVision + nNeeds + nWords + nConcepts;
+      const per = nMemory / 4;
+      for (let b = 0; b < 4; b++) {
+        let sum = 0;
+        for (let i = 0; i < per; i++) sum += Math.abs(aIn[base + b * per + i]);
+        this.bandVal[k++] = Math.min(1, (sum / per) * 1.8);
+      }
+    }
   }
 
   draw(brain, dt) {

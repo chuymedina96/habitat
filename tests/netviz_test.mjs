@@ -26,11 +26,16 @@ const ctx = {
   set font(v){}, set textAlign(v){},
 };
 const canvas = { width: 560, height: 176, getContext: () => ctx };
+// nMemory included, or the last 32 inputs are simply not drawn and the test
+// happily passes on a diagram that omits the only input which is not the world.
+const N_MEMORY = N_HIDDEN;
 const viz = new NetViz(canvas, { nVision:N_VISION, nNeeds:N_NEEDS,
-  nWords:WORDS.length, nConcepts:N_CONCEPTS, nHidden:N_HIDDEN });
+  nWords:WORDS.length, nConcepts:N_CONCEPTS, nHidden:N_HIDDEN,
+  nMemory:N_MEMORY });
 viz.draw(brain, 0.016);
 
-const nodes = 26 + N_HIDDEN + (3 + N_CONCEPTS);
+// 26 input bands as before, plus 4 memory bands.
+const nodes = 26 + 4 + N_HIDDEN + (3 + N_CONCEPTS);
 console.log(`  edges stroked : ${strokes}`);
 console.log(`  nodes drawn   : ${arcs}  (expected ${nodes})`);
 console.log(`  labels        : ${texts}`);

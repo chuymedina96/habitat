@@ -146,7 +146,7 @@ def config_problem():
 SYSTEM = """You translate a tiny neural network's internal state into one short \
 first-person sentence, as if narrating what a simple animal is experiencing.
 
-You will be given real numbers read out of an 883->32->12 network: what its \
+You will be given real numbers read out of a 915->32->12 network: what its \
 outputs are doing, what it can hear, how hungry and thirsty it is, and how many \
 of its 32 neurons are firing.
 

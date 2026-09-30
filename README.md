@@ -150,6 +150,45 @@ somebody's hand.
 
 ---
 
+## Memory
+
+Every input was instantaneous: 864 vision values, four needs, seven word channels,
+eight signals from the other creature — all describing *this frame* and nothing
+else. So the network could not represent "I was just here", "that did not work", or
+"the word came a second ago and I am still acting on it". Every behaviour it was
+capable of was a reflex to a snapshot, and no amount of training fixes something
+the architecture cannot express.
+
+The hidden layer now feeds back into itself. The 32 activations from the previous
+frame arrive as 32 more inputs, so this frame's thought is computed partly from the
+last one — an Elman network, four lines, and the forward pass is still one matrix
+multiply. `915 → 32 → 12`, about 29,700 parameters.
+
+It is **short-term state, not episodic memory**: a second or two, which is what "I
+already tried that" needs. The prompts still say they have no memory of yesterday,
+because they don't.
+
+Fed back at **0.9 rather than 1.0**, and that leak is the whole safety story. `tanh`
+stops the values exploding numerically, but nothing stops a unit that drives itself
+hard from saturating — and a pinned network reports the same thing forever
+regardless of the world, which looks exactly like a broken simulation and is
+strictly worse than having no memory at all. At 0.9 the default is forgetting;
+holding something longer requires the network to actively maintain it, which
+selection and distillation can shape. `tests/memory_test.mjs` spends most of itself
+on that failure: 600 frames of changing input, 600 frames of *unchanging* input,
+and a brain with 6× weights, all requiring no unit pinned at ±1.
+
+**A saved brain is grown, not discarded.** Widening the input layer used to delete
+any saved champion — which on this change would have thrown away the network that
+actually built the shelter. `w1` is indexed `[input * nHidden + hidden]` and the
+hidden count did not change, so every old weight keeps its exact address and the new
+ones are appended at **zero**: the grown network computes bit-for-bit what the old
+one did, and learning discovers what to do with memory from there. Shrinking is
+still a discard, because dropping inputs means choosing which learned weights to
+destroy and there is no honest way to choose.
+
+---
+
 ## The explainer
 
 27 panels of live numbers, and nothing on screen says which of them is a neural

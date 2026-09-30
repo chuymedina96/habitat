@@ -69,3 +69,11 @@ node "$HERE/evolution_test.mjs" || exit 1
 # matter most — a statistic that cannot say "nothing happened" cannot be trusted
 # when it says something did.
 node "$HERE/record_test.mjs" || exit 1
+
+# ── can it remember, and does remembering break it? ─────────────────────────
+# A recurrent loop is the easiest thing in a small network to get subtly and
+# invisibly wrong. The saturation cases matter more than the capability ones: a
+# loop that drives itself pins every unit and then reports the same thing forever
+# regardless of the world, which reads as a broken simulation and is strictly
+# worse than having no memory at all.
+node "$HERE/memory_test.mjs" || exit 1

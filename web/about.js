@@ -217,7 +217,7 @@ const HTML = `
     <p>They were told exactly one thing, and nothing else: <b>eat from any tree
       here, except the one in the middle.</b></p>
     <div class="like">A neural network is not a brain and not a program. It is
-      closer to <b>a very large volume knob with 28,700 dials on it.</b> Light
+      closer to <b>a very large volume knob with 29,700 dials on it.</b> Light
       goes in one end, movement comes out the other, and learning means
       <b>nudging the dials</b> until useful things happen. The
       <b>Mind</b> panel is those dials, live — bright where signal is flowing.</div>
@@ -246,11 +246,12 @@ const HTML = `
       <div class="tier">
         <div class="t"><span class="net">The reflex networks — the instinct</span>
           <span class="cost free">free, runs every frame</span></div>
-        <div class="d">One per creature: <code>883 → 32 → 12</code>, about 28,700
+        <div class="d">One per creature: <code>915 → 32 → 12</code>, about 29,700
           parameters, hand-written forward pass, no framework. It reads 864
-          vision values, 4 needs, 7 word channels and 8 signals from the other
-          creature, and decides what to do — <b>every single frame, whether or
-          not the planner is running</b>.</div>
+          vision values, 4 needs, 7 word channels, 8 signals from the other
+          creature — and <b>32 values that are its own thoughts from the previous
+          frame</b>. It decides what to do <b>every single frame, whether or not
+          the planner is running</b>.</div>
       </div>
     </div>
     <div class="like">This split is the one your own head runs on every time you
@@ -263,7 +264,7 @@ const HTML = `
       target, and putting any of it into the steering would blur the line the
       whole design rests on.</p>
     <div class="note">Press <kbd>O</kbd> and the planner switches off entirely. The
-      creatures keep going on 28,700 parameters alone, indefinitely, for free.
+      creatures keep going on 29,700 parameters alone, indefinitely, for free.
       Watching them build a shelter and then watching them stop is the most
       honest demonstration here.</div>
   </section>
@@ -294,6 +295,28 @@ const HTML = `
     </div>
     <p>Do that a few thousand times and the small network starts guessing right
       before it is told. That number is on screen too.</p>
+  </section>
+
+  <section>
+    <h2>It can remember the last few seconds</h2>
+    <p>Every input used to be <b>instantaneous</b> — what the eyes see now, how
+      hungry it is now. Which meant the network physically could not represent
+      "I was just here", "that did not work", or "the word came a moment ago and
+      I am still acting on it". Every behaviour it could possibly learn was a
+      reflex to a single snapshot.</p>
+    <p>So the hidden layer now feeds back into itself: the 32 numbers it was
+      thinking last frame arrive as 32 more inputs this frame. You can watch that
+      loop in the <b>mind</b> panel — the band coloured apart from the rest is the
+      only input that does not come from the world.</p>
+    <div class="like">The difference is standing in a room versus <b>having just
+      walked into it</b>. Same view either way; only one of them lets you know you
+      already checked the cupboard.</div>
+    <p>Be clear about the size of this. It is <b>short-term state, a second or
+      two</b> — enough for "I already tried that", nothing like a memory of
+      yesterday. The trace also fades unless the network actively maintains it,
+      deliberately: a memory that never decays is one it can never clear, and a
+      loop that drives itself hard would pin every unit and report the same thing
+      forever regardless of what was happening.</p>
   </section>
 
   <section>
@@ -346,7 +369,7 @@ const HTML = `
       connected it to something. Say <b>come</b> here and the creature will
       probably ignore you. Say it, then reward what follows, and watch the
       <b>obedience</b> percentage climb from roughly chance. If it never climbs,
-      that is a real result about how much a 28,700-parameter network can learn
+      that is a real result about how much a 29,700-parameter network can learn
       from a voice — and it would be reported as one.</div>
     <p><b>To the planner, fully.</b> <span class="hi">The language model</span> understands
       anything you type. "Go stand by the water and wait" needs no training at
