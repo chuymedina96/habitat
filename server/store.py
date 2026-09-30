@@ -148,6 +148,25 @@ SCHEMA = [
     "CREATE INDEX IF NOT EXISTS mile_run ON milestones (run_id)",
 ]
 
+# ── columns added after a table already existed ────────────────────────────
+#
+# CREATE TABLE IF NOT EXISTS does not add columns. It silently does nothing when the
+# table is there, so a schema change ships, works perfectly against a database that
+# was created fresh, and fails on the only database that matters — the one with the
+# history in it. That is not a hypothetical: adding `inherit` to runs and
+# `population` to generations broke every write to Postgres with "column does not
+# exist", while SQLite locally was fine because the file gets deleted between test
+# runs.
+#
+# So every column added after the fact is declared here and reconciled against what
+# the database actually has. Additive only: this never drops or retypes anything,
+# because a migration that can destroy data is a migration nobody will run.
+ADDED_COLUMNS = {
+    "runs": [("inherit", "TEXT")],
+    "generations": [("population", "INTEGER"), ("born", "INTEGER"),
+                    ("died", "INTEGER")],
+}
+
 
 class Store:
     """One connection, serialised. Writes here are rare and tiny.
@@ -205,11 +224,33 @@ class Store:
             return q
         return q.replace("%", "%%").replace("?", "%s")
 
+    def _columns(self, table):
+        """What columns this table actually has, right now."""
+        if self.kind == "sqlite":
+            cur = self.conn.cursor()
+            cur.execute(f"PRAGMA table_info({table})")
+            return {r[1] for r in cur.fetchall()}
+        cur = self.conn.cursor()
+        cur.execute("SELECT column_name FROM information_schema.columns"
+                    " WHERE table_name = %s", (table,))
+        return {r[0] for r in cur.fetchall()}
+
     def _migrate(self):
         with self.lock:
             cur = self.conn.cursor()
             for stmt in SCHEMA:
                 cur.execute(stmt)
+            # Reconcile columns added after a table already existed. Checked against
+            # the live schema rather than using ALTER ... ADD COLUMN IF NOT EXISTS,
+            # because SQLite has no such clause — and one code path that works on
+            # both is worth more than two that each work on one.
+            for table, cols in ADDED_COLUMNS.items():
+                have = self._columns(table)
+                for name, decl in cols:
+                    if name in have:
+                        continue
+                    cur.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+                    print(f"[store] added {table}.{name}", flush=True)
             if self.kind == "sqlite":
                 self.conn.commit()
 

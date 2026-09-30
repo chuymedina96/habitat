@@ -195,6 +195,56 @@ S.kind = _was
 # And the query that actually crashed must run on the real backend.
 ok("the crashing query runs", isinstance(S.totals().get("shelters_built"), int))
 
+print("\n  AN OLD DATABASE GETS THE NEW COLUMNS\n")
+# The third Postgres-only failure, and the most instructive. CREATE TABLE IF NOT
+# EXISTS does not add columns — it silently does nothing when the table is there. So
+# a schema change works perfectly against a database created fresh and fails on the
+# only database that matters, the one with the history in it. Locally that stayed
+# hidden because the test file is deleted between runs; Postgres persisted, which is
+# the entire point of Postgres.
+import sqlite3 as _sq
+import tempfile as _tf
+
+_old = os.path.join(_tf.mkdtemp(), "old.db")
+_c = _sq.connect(_old)
+_c.execute("CREATE TABLE runs (id TEXT PRIMARY KEY, started_at TIMESTAMP,"
+           " last_seen_at TIMESTAMP, client TEXT, net_shape TEXT, plan_model TEXT,"
+           " chat_model TEXT, provider TEXT, app_version TEXT, note TEXT)")
+_c.execute("CREATE TABLE generations (run_id TEXT, generation INTEGER,"
+           " t_seconds INTEGER, agreement REAL, best_agreement REAL,"
+           " fitness INTEGER, best_fitness INTEGER, stones INTEGER,"
+           " branches INTEGER, shelter_done INTEGER, lessons INTEGER,"
+           " planner_on INTEGER, recorded_at TIMESTAMP,"
+           " PRIMARY KEY (run_id, generation))")
+_c.execute("INSERT INTO runs VALUES ('legacy','2026-01-01','2026-01-01','x',"
+           "'883x32x12','m','m','OpenAI','v','history worth keeping')")
+_c.commit()
+ok("the old schema genuinely lacks the new column",
+   "inherit" not in {r[1] for r in _c.execute("PRAGMA table_info(runs)")})
+_c.close()
+
+os.environ["EDEN_DB"] = _old
+_spec = importlib.util.spec_from_file_location(
+    "store_old", os.path.join(HERE, "..", "server", "store.py"))
+_m = importlib.util.module_from_spec(_spec)
+sys.modules["store_old"] = _m
+_spec.loader.exec_module(_m)
+_S = _m.STORE
+ok("opening it adds the missing run column", "inherit" in _S._columns("runs"))
+ok("and the missing generation columns",
+   {"population", "born", "died"} <= _S._columns("generations"))
+# Additive only. A migration that can destroy data is one nobody will run.
+ok("existing rows survive untouched",
+   (_S.query("SELECT note FROM runs WHERE id = ?", ("legacy",)) or [{}])[0]
+   .get("note") == "history worth keeping")
+_rid = _S.start_run({"run": "after", "inherit": "born"})
+_S.put_generations(_rid, [{"g": 1, "population": 3, "born": 1, "died": 0, "ag": 0.4}])
+ok("and a write using the new columns then works",
+   (_S.series(_rid) or [{}])[0].get("population") == 3)
+ok("running it twice is harmless",
+   (_m.Store()._columns("runs") and True))
+os.environ["EDEN_DB"] = DB
+
 print("\n  EVERYTHING READ BACK MUST SURVIVE JSON\n")
 # The second Postgres-only crash. TIMESTAMP columns come back as strings from
 # SQLite and as real datetime objects from Postgres, so /runs encoded fine against
