@@ -28,11 +28,19 @@ difference between working and not.
 import functools
 import json
 import os
-import threading
 import random
+import sys
+import threading
 import time
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+# store.py sits beside this file, and the path has to be fixed BEFORE importing it
+# rather than further down — `python3 server/mind.py` from the repo root puts the
+# root on sys.path and not server/, which is exactly how the Procfile launches it,
+# and the tests import this module by file path where neither is on the path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from store import STORE                                        # noqa: E402
 
 # web/ relative to this file, not to the working directory. Launching from the
 # project root once served the repository instead of the app, which looks
@@ -767,10 +775,54 @@ class Handler(SimpleHTTPRequestHandler):
     index.html resolution all come for free and correct. Only do_POST is ours.
     """
 
+    def _report_get(self, path, qs):
+        """The read side of the record. Everything here is a plain SELECT."""
+        if path == "/db":
+            return self._send(200, STORE.totals())
+        if path == "/runs":
+            return self._send(200, {"runs": STORE.runs(),
+                                    "totals": STORE.totals()})
+        if path == "/run":
+            rid = qs.get("id", [""])[0]
+            if not rid:
+                return self._send(400, {"error": "need ?id=<run>"})
+            return self._send(200, {
+                "run": rid,
+                "series": STORE.series(rid),
+                "milestones": STORE.milestones(rid),
+            })
+        if path == "/export.csv":
+            rid = qs.get("id", [""])[0]
+            rows = STORE.series(rid) if rid else []
+            if not rows:
+                return self._send(404, {"error": "no rows for that run"})
+            cols = list(rows[0].keys())
+            body = ("\n".join([",".join(cols)]
+                    + [",".join("" if r[c] is None else str(r[c]) for c in cols)
+                       for r in rows]) + "\n").encode()
+            self.send_response(200)
+            # A filename, because this is meant to be opened in a spreadsheet and
+            # a browser will otherwise save it as "export.csv" from every run.
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition",
+                             f'attachment; filename="eden-{rid[:24]}.csv"')
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            return self.wfile.write(body)
+        return None
+
     def do_GET(self):
         # One path is not a file. Checked before delegating, or the static
         # handler would answer /usage with a 404 and the endpoint would silently
         # not exist.
+        # Report endpoints first: they are paths, not files, and the static
+        # handler would answer them with a 404.
+        from urllib.parse import urlparse, parse_qs
+        u = urlparse(self.path)
+        if self._report_get(u.path.rstrip("/") or "/", parse_qs(u.query)) is not None:
+            return
+
         if self.path.rstrip("/") == "/usage":
             _roll()
             # Reading /usage marks you present; the page polls it every 15s, which
@@ -932,6 +984,36 @@ class Handler(SimpleHTTPRequestHandler):
         raise RateLimited() from last
 
     def do_POST(self):
+        # Recording needs no model key: it is our own bookkeeping, and a run whose
+        # numbers are worth keeping should not stop being recorded because the
+        # provider is misconfigured or out of credit.
+        if self.path.rstrip("/") == "/record":
+            n = int(self.headers.get("Content-Length", 0))
+            if n > 2_000_000:
+                return self._send(413, {"error": "too large"})
+            try:
+                d = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                return self._send(400, {"error": "bad json"})
+            if not STORE.ok():
+                # Reported rather than swallowed: a client that believes it is
+                # recording and is not is the worst of the three states.
+                return self._send(200, {"stored": False,
+                                        "error": STORE.error or "no database"})
+            try:
+                meta = d.get("meta") or {}
+                meta["client"] = visitor_key(self)
+                rid = STORE.start_run({**meta, "run": d.get("run")})
+                wrote = {
+                    "generations": STORE.put_generations(rid, d.get("gens") or []),
+                    "milestones": STORE.put_milestones(rid, d.get("marks") or []),
+                    "voice": STORE.put_voice(rid, d.get("voice") or []),
+                }
+                return self._send(200, {"stored": True, "run": rid, **wrote})
+            except Exception as e:
+                return self._send(200, {"stored": False,
+                                        "error": f"{type(e).__name__}: {e}"[:200]})
+
         # A misconfigured pair is refused here rather than upstream, because
         # upstream's answer is a 400 with no clue in it.
         problem = config_problem()
@@ -1253,6 +1335,18 @@ if __name__ == "__main__":
               + (f", ${PRICE_CACHED}/M cached" if PRICE_CACHED else ""),
               flush=True)
     print("  usage     GET /usage   (real numbers from the provider)", flush=True)
+    t = STORE.totals()
+    print(f"  database  {t['backend']}  {t['where']}"
+          + (f"   [{t['runs']} runs, {t['generations']} generations]"
+             if STORE.ok() else f"   UNAVAILABLE: {STORE.error}"), flush=True)
+    if t.get("ephemeral"):
+        # The single most expensive thing to learn the hard way about this setup.
+        print("\n  !! SQLite on a platform dyno is EPHEMERAL — this file is "
+              "destroyed on\n     every restart, including daily ones. Attach "
+              "Postgres for durable history:\n"
+              "       heroku addons:create heroku-postgresql:essential-0\n",
+              flush=True)
+    print("  reports   GET /runs · /run?id=… · /export.csv?id=… · /db", flush=True)
     if KEY and not _problem:
         # In a thread: a provider that takes ten seconds to answer must not delay
         # binding the port, because a platform reads a slow bind as a failed boot.

@@ -77,3 +77,9 @@ node "$HERE/record_test.mjs" || exit 1
 # regardless of the world, which reads as a broken simulation and is strictly
 # worse than having no memory at all.
 node "$HERE/memory_test.mjs" || exit 1
+
+# ── does the store keep what it was given, comparably? ──────────────────────
+# The point of the database is COMPARISON, not storage. The client resends its
+# tail on every sync, so a duplicate row is the normal failure rather than an
+# edge case — and duplicates would corrupt every average computed later, silently.
+python3 "$HERE/store_test.py" || exit 1

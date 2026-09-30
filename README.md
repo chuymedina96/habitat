@@ -205,6 +205,76 @@ panel.
 
 ---
 
+## The database
+
+Every run's numbers go to a real table, because the question actually worth asking
+is a comparison **between** runs. "Did memory help?" cannot be answered by a store
+that only knows about the current one, and `localStorage` only ever knows about the
+current one.
+
+```
+runs            one row per run, carrying the CONFIGURATION that produced it —
+                net shape, planner model, provider. Without that, two series of
+                generations are incomparable and the table is just numbers.
+generations     the time series: agreement, best_agreement, fitness, stones,
+                branches, shelter_done, lessons, planner_on
+milestones      one row per kind per run: the generation and the agreement figure
+                at the moment it FIRST happened
+voice_records   the experiment — voice_rate against own_rate per creature
+```
+
+`planner_on` is on every generation rather than on the run, because `O` toggles it
+mid-run and a fitness from a planned generation is not the same quantity as one from
+a reflex generation. Anything that averages across them without filtering is wrong,
+and that column is what makes it filterable.
+
+Read it over HTTP:
+
+```
+GET /runs                  every run, with generations, best agreement, and the
+                           generation each shelter was first finished
+GET /run?id=<run>          one run's full series plus its milestones
+GET /export.csv?id=<run>   the same, for a spreadsheet
+GET /db                    what backend, where, how much is in it
+```
+
+### SQLite locally, Postgres deployed — and that is not a preference
+
+```bash
+./run.sh                   # writes eden.db beside the repo. Free, zero setup.
+```
+
+**A platform dyno has an ephemeral filesystem.** A SQLite file there collects data
+all afternoon and is destroyed on the next restart — which happens on deploy and at
+least once a day on its own, silently, with nothing in the logs. For a store whose
+entire purpose is history that is the worst failure mode there is, so the server
+prints a loud warning when it detects that combination.
+
+Durable history needs Postgres:
+
+```bash
+heroku addons:create heroku-postgresql:essential-0   # ~$5/month
+```
+
+That sets `DATABASE_URL`, which is the only switch — the code picks Postgres when it
+is present and SQLite when it is not, and the schema is written against the small
+intersection of both dialects (no `RETURNING`, no `ON CONFLICT`, no arrays) so one
+set of statements works in either.
+
+### Why writes are idempotent
+
+The client resends its unsent tail on every sync, because the alternative is losing
+rows to a dropped response. So a duplicate is the *normal* failure rather than an
+edge case, and every write is keyed — `(run, generation)`, `(run, kind)`,
+`(run, generation, creature)` — with a delete-then-insert rather than an upsert,
+since `ON CONFLICT` and `MERGE` differ between the two dialects.
+
+Duplicates would corrupt every average computed afterwards, silently, which is why
+`tests/store_test.py` spends most of its 38 assertions on that and on run isolation
+rather than on whether a row can be written at all.
+
+---
+
 ## Running it on a server
 
 One process, one port. `server/mind.py` serves `web/` *and* the API, which is

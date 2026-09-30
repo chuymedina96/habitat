@@ -2578,6 +2578,19 @@ function nextGeneration() {
     planned,
   });
 
+  // Up to the database, after the row exists locally. Not awaited: bookkeeping
+  // must never stall the simulation, and the server is idempotent per generation
+  // so a dropped response costs one duplicate send and never a duplicate row.
+  rec.sync({
+    shape: `${N_SENSES}x${N_HIDDEN}x${N_OUT}`,
+    planModel: usage?.planModel || "", chatModel: usage?.chatModel || "",
+    provider: usage?.provider || "",
+  }, crew.flatMap((c) => {
+    const v = plannerFor(c)?.voiceRecord();
+    return v ? [{ g: generation, creature: c.name, voice: v.voice,
+                  own: v.own, n: v.n }] : [];
+  }));
+
   generation++;
   genClock = 0;
   logEvent("world", `generation ${generation}`,
@@ -2773,7 +2786,14 @@ addEventListener("keydown", (e) => {
                  window.speechSynthesis?.cancel(); }
     flash(muted ? "muted" : "unmuted"); }
   if (e.code === "KeyR") { localStorage.removeItem("eden.best");
-    bestBrain = null; bestFitness = 0; generation = 0; nextGeneration(); }
+    bestBrain = null; bestFitness = 0; bestAgree = 0; generation = 0;
+    // A new run in the database too. Resetting evolution and then appending to the
+    // previous run's series would make the two indistinguishable in a report,
+    // which is exactly the comparison the database exists to support.
+    rec.clear(); rec.newRun();
+    logEvent("world", "evolution reset — a new run starts here",
+             `run ${rec.runId()}`);
+    nextGeneration(); }
   if (e.code === "KeyH") document.getElementById("hud").classList.toggle("hidden");
   // ? and I both, because ? needs shift on most layouts and nobody guesses that
   // twice. The text box stops propagation, so typing "why?" never opens this.
@@ -3053,7 +3073,13 @@ function updateHud(c, fwd, turn, eat) {
   // parameters can learn from this teacher, and dressing it as "loading" would be
   // the dishonest reading.
   const rc = document.getElementById("record");
-  if (rc) rc.textContent = rec.summary();
+  if (rc) {
+    rc.textContent = rec.summary()
+      + `\nrun ${rec.runId()}`
+      + (rec.dbError ? `\ndatabase: ${rec.dbError}`
+                     : rec.sentUpTo ? `\n${rec.sentUpTo} rows saved to the database`
+                                    : "");
+  }
 
   // ── what this is costing ───────────────────────────────────────────────
   //

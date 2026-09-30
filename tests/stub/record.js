@@ -92,6 +92,7 @@ export class Recorder {
       n: 1,
     });
     while (this.marks.length > MAX_MARKS) this.marks.shift();
+    this._marksDirty = true;
     this.save();
     return true;           // it was the first time
   }
@@ -196,6 +197,91 @@ export class Recorder {
 
   clear() {
     this.gens = []; this.marks = []; this.startedAt = Date.now();
+    this.sentUpTo = 0;
     try { localStorage.removeItem(KEY); } catch {}
   }
+
+  // ── up to the database ────────────────────────────────────────────────
+  //
+  // localStorage answers "how is this run going". It cannot answer the question
+  // actually wanted — "did memory help?" — because that is a comparison BETWEEN
+  // runs, and a store that only knows about the current one cannot make it. So the
+  // rows go to the server as well, where they outlive the tab.
+  //
+  // Fire-and-forget on purpose. Recording is bookkeeping and the garden is the
+  // product: a slow or broken database must never stall a frame, and a failed sync
+  // is retried on the next generation rather than handled. Nothing here is awaited
+  // by anything that matters.
+
+  /** A stable id for this run, so a reload continues it rather than forking it. */
+  runId() {
+    if (this._run) return this._run;
+    try {
+      let id = sessionStorage.getItem("eden.run");
+      if (!id) {
+        // Date-prefixed so a list of runs sorts and reads chronologically without
+        // needing to join anything.
+        id = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")
+           + "-" + Math.random().toString(36).slice(2, 7);
+        sessionStorage.setItem("eden.run", id);
+      }
+      this._run = id;
+    } catch {
+      this._run = "session-" + Math.random().toString(36).slice(2, 9);
+    }
+    return this._run;
+  }
+
+  /** Begin a new run — an explicit "start over", not a reload. */
+  newRun() {
+    this._run = null;
+    this.sentUpTo = 0;
+    try { sessionStorage.removeItem("eden.run"); } catch {}
+    return this.runId();
+  }
+
+  /**
+   * Send what has not been sent.
+   *
+   * Only the tail, tracked by index, because resending 600 rows every generation
+   * is waste — but the server is idempotent per (run, generation), so a lost
+   * response costs a duplicate send and never a duplicate row. That asymmetry is
+   * what lets this be careless about failure.
+   */
+  async sync(meta = {}, voice = []) {
+    const gens = this.gens.slice(this.sentUpTo || 0);
+    if (!gens.length && !voice.length && !this._marksDirty) return null;
+    const upTo = this.gens.length;
+    try {
+      const r = await fetch(new URL("/record", location.href), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          run: this.runId(),
+          meta: { ...meta, shape: meta.shape || "", version: VERSION },
+          gens,
+          // Milestones are few and each is a single row keyed by kind, so sending
+          // all of them is cheaper than tracking which are new.
+          marks: this.marks,
+          voice,
+        }),
+      });
+      const d = await r.json();
+      if (d && d.stored) {
+        this.sentUpTo = upTo;
+        this._marksDirty = false;
+        this.dbError = "";
+      } else {
+        this.dbError = (d && d.error) || "not stored";
+      }
+      return d;
+    } catch (e) {
+      this.dbError = String(e?.message || e).slice(0, 80);
+      return null;
+    }
+  }
 }
+
+// Bumped when the meaning of a recorded column changes, so a report can tell rows
+// from different versions of this file apart instead of averaging across them.
+const VERSION = "memory-1";

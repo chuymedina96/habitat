@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 build/
 .DS_Store
+eden.db
+eden.db-wal
+eden.db-shm
