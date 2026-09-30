@@ -43,6 +43,22 @@ def ok(name, cond):
         print(f"    FAIL  {name}")
 
 
+def _fails_plain():
+    """True when a bare json.dumps rejects a datetime — i.e. default=str is needed.
+
+    Asserted rather than assumed, because the whole fix rests on it: if a future
+    Python encoded datetimes natively, default=str would be harmless but this test
+    would be meaningless and should say so.
+    """
+    import datetime as _dt
+    import json as _j
+    try:
+        _j.dumps({"v": _dt.datetime.now()})
+        return False
+    except TypeError:
+        return True
+
+
 def rows(n, first=1, ag=0.3, step=0.0):
     return [{"g": g, "t": g * 150, "ag": ag + (g - first) * step, "best": ag,
              "fit": 100 + g, "bf": 200, "st": 0, "br": 0, "done": 0,
@@ -178,6 +194,34 @@ ok("a bare ? with no percent still converts",
 S.kind = _was
 # And the query that actually crashed must run on the real backend.
 ok("the crashing query runs", isinstance(S.totals().get("shelters_built"), int))
+
+print("\n  EVERYTHING READ BACK MUST SURVIVE JSON\n")
+# The second Postgres-only crash. TIMESTAMP columns come back as strings from
+# SQLite and as real datetime objects from Postgres, so /runs encoded fine against
+# the backend the tests use and raised "Object of type datetime is not JSON
+# serializable" the moment a real database was attached. Same shape as the percent
+# bug: a difference only the untested dialect can see.
+import datetime
+import json as _json
+for label, value in [("a datetime", datetime.datetime(2026, 9, 30, 4, 37)),
+                     ("a date", datetime.date(2026, 9, 30)),
+                     ("a Decimal-like float", 0.37),
+                     ("None", None)]:
+    try:
+        _json.dumps({"v": value}, default=str)
+        ok(f"{label} encodes with default=str", True)
+    except TypeError:
+        ok(f"{label} encodes with default=str", False)
+ok("a datetime does NOT encode without it", _fails_plain())
+# Every row the report endpoints return has to be encodable as-is.
+for name, rowset in [("runs", S.runs()), ("series", S.series("alpha")),
+                     ("milestones", S.milestones("alpha")),
+                     ("totals", [S.totals()])]:
+    try:
+        _json.dumps(rowset, default=str)
+        ok(f"{name} rows are serialisable", True)
+    except TypeError as e:
+        ok(f"{name} rows are serialisable — {e}", False)
 
 print(f"\n  {passed} passed, {failed} failed\n")
 sys.exit(1 if failed else 0)

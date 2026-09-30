@@ -820,8 +820,14 @@ class Handler(SimpleHTTPRequestHandler):
         # handler would answer them with a 404.
         from urllib.parse import urlparse, parse_qs
         u = urlparse(self.path)
-        if self._report_get(u.path.rstrip("/") or "/", parse_qs(u.query)) is not None:
-            return
+        try:
+            if self._report_get(u.path.rstrip("/") or "/",
+                                parse_qs(u.query)) is not None:
+                return
+        except Exception as e:
+            # Reading the record is bookkeeping. A bad query must return an error
+            # for that one request and leave the garden serving.
+            return self._send(500, {"error": f"{type(e).__name__}: {e}"[:300]})
 
         if self.path.rstrip("/") == "/usage":
             _roll()
@@ -867,7 +873,12 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def _send(self, code, obj):
-        body = json.dumps(obj).encode()
+        # default=str because Postgres returns real datetime objects for TIMESTAMP
+        # columns where SQLite returns strings — so /runs served fine against SQLite
+        # and raised "Object of type datetime is not JSON serializable" the moment a
+        # real database was attached. The second dialect difference in an hour, and
+        # the same shape as the first: invisible to the backend the tests use.
+        body = json.dumps(obj, default=str).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -1335,10 +1346,19 @@ if __name__ == "__main__":
               + (f", ${PRICE_CACHED}/M cached" if PRICE_CACHED else ""),
               flush=True)
     print("  usage     GET /usage   (real numbers from the provider)", flush=True)
-    t = STORE.totals()
-    print(f"  database  {t['backend']}  {t['where']}"
-          + (f"   [{t['runs']} runs, {t['generations']} generations]"
-             if STORE.ok() else f"   UNAVAILABLE: {STORE.error}"), flush=True)
+    # Wrapped, because this was the first thing to crash-loop the dyno: a bad
+    # query inside the BANNER kept the process from ever reaching serve_forever, so
+    # the app was down rather than merely un-instrumented. Nothing about printing a
+    # status line should be able to stop the server starting.
+    try:
+        t = STORE.totals()
+        print(f"  database  {t['backend']}  {t['where']}"
+              + (f"   [{t['runs']} runs, {t['generations']} generations]"
+                 if STORE.ok() else f"   UNAVAILABLE: {STORE.error}"), flush=True)
+    except Exception as e:
+        t = {}
+        print(f"  database  {STORE.kind}   COULD NOT BE READ: "
+              f"{type(e).__name__}: {e}", flush=True)
     if t.get("ephemeral"):
         # The single most expensive thing to learn the hard way about this setup.
         print("\n  !! SQLite on a platform dyno is EPHEMERAL — this file is "
