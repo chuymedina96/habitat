@@ -83,3 +83,10 @@ node "$HERE/memory_test.mjs" || exit 1
 # tail on every sync, so a duplicate row is the normal failure rather than an
 # edge case — and duplicates would corrupt every average computed later, silently.
 python3 "$HERE/store_test.py" || exit 1
+
+# ── the dashboard's arithmetic, and the rule it must not break ──────────────
+# Colour follows the ENTITY, never its row. The obvious implementation — colour by
+# array index after filtering — repaints the survivors when one series is removed,
+# silently, only with more than one on screen, and a screenshot of any single state
+# looks correct either way.
+node "$HERE/dash_test.mjs" || exit 1

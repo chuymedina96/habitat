@@ -342,6 +342,19 @@ class Store:
             " stones, branches, shelter_done, lessons, planner_on"
             " FROM generations WHERE run_id = ? ORDER BY generation", (rid,))
 
+    def voice(self, rid):
+        """The experiment's rows, averaged per generation across creatures.
+
+        Averaged because the chart asks one question per generation — was listening
+        worth it — and the two creatures keep separate books. Where they disagree
+        the mean is the honest summary, and the table view still carries both.
+        """
+        return self.query(
+            "SELECT generation, AVG(voice_rate) AS voice_rate,"
+            " AVG(own_rate) AS own_rate, SUM(occasions) AS occasions"
+            " FROM voice_records WHERE run_id = ?"
+            " GROUP BY generation ORDER BY generation", (rid,))
+
     def milestones(self, rid=None):
         if rid:
             return self.query("SELECT * FROM milestones WHERE run_id = ?"

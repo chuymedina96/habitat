@@ -228,6 +228,28 @@ mid-run and a fitness from a planned generation is not the same quantity as one 
 a reflex generation. Anything that averages across them without filtering is wrong,
 and that column is what makes it filterable.
 
+### The dashboard
+
+**`/dashboard`** — every run, and what changed between them.
+
+Three charts, and the reason there are three rather than one is the single worst
+chart mistake there is: imitation is 0–1, fitness is in the thousands, and shelter is
+a count out of three. A dual axis would invent a correlation that is not in the data,
+so they are separate plots. Stones and branches *do* share one, because both are
+indexed to their own requirement and drawn as "percent of what is needed" — one
+honest scale rather than two arbitrary ones.
+
+Up to **three runs at a time**, because the validated palette clears the all-pairs
+colourblind floors for its first three slots and not beyond, and an overlaid line can
+be adjacent to any other. It is also the point past which overlaid lines are mud.
+
+A run **keeps its colour** while selected. The obvious implementation — colour by
+row index after filtering — repaints the survivors when you remove one series, so a
+reader who learned "the 915 run is blue" gets lied to by a filter. `tests/dash_test.mjs`
+pins that, along with the direction of the voice subtraction: both numbers are drift
+where *lower* is better, so `own − voice` must be positive when listening helped, and
+the other order would invert the only reading that chart has.
+
 Read it over HTTP:
 
 ```

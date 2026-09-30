@@ -777,6 +777,19 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _report_get(self, path, qs):
         """The read side of the record. Everything here is a plain SELECT."""
+        if path in ("/dashboard", "/runs.html"):
+            # Served by path rather than as dashboard.html so the URL is something
+            # a person can be told out loud.
+            try:
+                with open(os.path.join(WEB, "dashboard.html"), "rb") as f:
+                    body = f.read()
+            except OSError:
+                return self._send(404, {"error": "dashboard.html is missing"})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
         if path == "/db":
             return self._send(200, STORE.totals())
         if path == "/runs":
@@ -790,6 +803,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "run": rid,
                 "series": STORE.series(rid),
                 "milestones": STORE.milestones(rid),
+                "voice": STORE.voice(rid),
             })
         if path == "/export.csv":
             rid = qs.get("id", [""])[0]
@@ -1366,6 +1380,7 @@ if __name__ == "__main__":
               "Postgres for durable history:\n"
               "       heroku addons:create heroku-postgresql:essential-0\n",
               flush=True)
+    print("  dashboard GET /dashboard", flush=True)
     print("  reports   GET /runs · /run?id=… · /export.csv?id=… · /db", flush=True)
     if KEY and not _problem:
         # In a thread: a provider that takes ten seconds to answer must not delay

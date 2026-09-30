@@ -1,0 +1,590 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eden — runs</title>
+<!--
+  The dashboard.
+
+  Every question this project actually wants answered is a comparison BETWEEN runs:
+  did memory help, did a longer generation help, is this planner better. The tables
+  hold that and a JSON endpoint does not present it, so this reads the same endpoints
+  and draws them.
+
+  Committed to dark deliberately rather than theming: it sits beside a garden that is
+  dark, and a dashboard that flips to white when the OS does would not match the thing
+  it reports on. Every colour is therefore painted explicitly, never inherited.
+
+  Three rules from the viz method shape the whole layout, and each rules something out:
+
+    ONE AXIS. Imitation is 0-1, fitness is in the thousands, shelter is a count out of
+    three. Those are three charts, not one chart with three scales — a dual axis invents
+    a correlation that is not in the data. Stones and branches DO share a chart, because
+    both are indexed to their own requirement and plotted as "percent of what is needed",
+    which is one scale honestly.
+
+    COLOUR FOLLOWS THE RUN, NOT THE ROW. A slot is claimed when a run is selected and
+    held until it is deselected, so removing one run never repaints the others. A reader
+    who learned "the 915 run is blue" must not be lied to by a filter.
+
+    THREE AT A TIME. The validated palette clears the all-pairs colourblind floors for
+    its first three slots and not beyond, and overlaid lines can be adjacent to any
+    other, so three is the honest cap. It is also the point past which overlaid lines
+    are mud regardless.
+-->
+<style>
+  :root {
+    color-scheme: dark;
+    /* Surfaces, matched to the garden's own. */
+    --plane:        #0a0f0c;
+    --surface:      #0e1512;
+    --surface-2:    #121b16;
+    --border:       #1e2a22;
+    --border-soft:  #18221c;
+
+    --ink:          #eef5f0;
+    --ink-2:        #9db0a4;
+    --muted:        #6d8074;
+    --grid:         #1a231d;
+    --axis:         #2a3830;
+
+    /* Categorical slots 1-3, dark steps, validated all-pairs against #0e1512:
+       CVD ΔE 9.4, normal-vision ΔE 20.9, all ≥3:1 contrast. Not to be reordered
+       or extended without re-running the validator. */
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --series-3: #199e70;
+
+    --good:     #0ca30c;
+    --warning:  #fab219;
+    --critical: #d03b3b;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    background: var(--plane); color: var(--ink);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding: 24px 20px 64px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+
+  header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+    margin-bottom: 4px; }
+  h1 { font-size: 15px; letter-spacing: 3px; font-weight: 800; color: #7f9d88; }
+  .sub { color: var(--muted); font-size: 13px; }
+  a { color: var(--ink-2); }
+  .badge { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 20px;
+    border: 1px solid var(--border); color: var(--ink-2); background: var(--surface-2); }
+  .badge.warn { border-color: #5a4a1c; color: var(--warning); }
+  button { font: 600 12px system-ui, sans-serif; padding: 7px 12px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--ink-2);
+    cursor: pointer; }
+  button:hover { background: #1b2620; color: var(--ink); }
+  button[aria-pressed="true"] { background: #22402e; border-color: #4a7a5c; color: #dff0e4; }
+
+  /* Stat tiles. The headline numbers are not charts — a one-bar bar chart is a
+     stat tile wearing a costume. */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px; margin: 18px 0 22px; }
+  .tile { background: var(--surface); border: 1px solid var(--border);
+    border-radius: 11px; padding: 13px 15px; }
+  .tile .k { font-size: 10px; letter-spacing: 1.3px; text-transform: uppercase;
+    color: var(--muted); font-weight: 800; }
+  .tile .v { font-size: 25px; font-weight: 700; letter-spacing: -.5px;
+    margin-top: 5px; color: var(--ink); }
+  .tile .n { font-size: 11.5px; color: var(--ink-2); margin-top: 2px; }
+
+  section { background: var(--surface); border: 1px solid var(--border);
+    border-radius: 13px; padding: 16px 18px 18px; margin-bottom: 16px; }
+  h2 { font-size: 11px; letter-spacing: 1.6px; text-transform: uppercase;
+    color: var(--muted); font-weight: 800; margin-bottom: 3px; }
+  .note { font-size: 12.5px; color: var(--ink-2); margin-bottom: 12px;
+    max-width: 74ch; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px;
+    font-variant-numeric: tabular-nums; }
+  th { text-align: left; font-size: 10px; letter-spacing: 1.2px; text-transform: uppercase;
+    color: var(--muted); font-weight: 800; padding: 0 10px 8px 0;
+    border-bottom: 1px solid var(--axis); white-space: nowrap; }
+  td { padding: 9px 10px 9px 0; border-bottom: 1px solid var(--border-soft);
+    color: var(--ink-2); }
+  tr.on td { color: var(--ink); }
+  td.id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+  .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px;
+    margin-right: 7px; vertical-align: baseline; }
+  .pick { width: 1px; }
+  .pick button { padding: 4px 9px; font-size: 11px; }
+
+  /* Legend is always present for two or more series, and each line is also
+     directly labelled — identity is never carried by colour alone. */
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px;
+    color: var(--ink-2); margin-bottom: 8px; }
+  .legend span.i { display: inline-block; width: 9px; height: 9px; border-radius: 2px;
+    margin-right: 6px; }
+
+  figure { margin: 0; }
+  figcaption { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+  svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .empty { color: var(--muted); font-size: 13px; padding: 26px 0; text-align: center; }
+
+  /* Tooltip. A chart in a browser is interactive; a line chart ships a crosshair. */
+  #tip { position: fixed; pointer-events: none; opacity: 0; transition: opacity .1s;
+    background: #0b1a14; border: 1px solid var(--axis); border-radius: 9px;
+    padding: 9px 11px; font-size: 12px; color: var(--ink); z-index: 50;
+    box-shadow: 0 10px 30px rgba(0,0,0,.5); min-width: 150px; }
+  #tip .g { color: var(--muted); font-size: 10.5px; letter-spacing: 1px;
+    text-transform: uppercase; font-weight: 800; margin-bottom: 5px; }
+  #tip .r { display: flex; align-items: center; gap: 7px; margin-top: 3px;
+    font-variant-numeric: tabular-nums; }
+  #tip .r i { width: 8px; height: 8px; border-radius: 2px; flex: 0 0 auto; }
+  #tip .r b { margin-left: auto; font-weight: 600; }
+
+  .rowbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    margin-bottom: 12px; }
+  .spacer { flex: 1 1 auto; }
+  @media (max-width: 640px) {
+    body { padding: 16px 12px 48px; }
+    .tile .v { font-size: 21px; }
+    th, td { font-size: 12px; }
+  }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>E D E N</h1>
+    <span class="sub">every run, and what changed between them</span>
+    <span class="spacer"></span>
+    <span class="badge" id="backend">…</span>
+    <button id="refresh">refresh</button>
+  </header>
+
+  <div class="tiles" id="tiles"></div>
+
+  <section>
+    <h2>Runs</h2>
+    <p class="note">Pick up to three to compare. A run keeps its colour while it is
+      selected, so removing one never repaints the others.</p>
+    <div id="runs"></div>
+  </section>
+
+  <section id="sec-ag">
+    <h2>Imitation over generations</h2>
+    <p class="note">How well the small network predicts the planner it is learning
+      from — the only thing selection acts on while a planner is driving. Rising means
+      the network is getting better at being its teacher. Flat is a result, not a gap.</p>
+    <div class="legend" id="leg-ag"></div>
+    <figure><div id="ch-ag"></div>
+      <figcaption id="cap-ag"></figcaption></figure>
+  </section>
+
+  <section id="sec-shelter">
+    <h2>Shelter progress</h2>
+    <p class="note">Stones and branches, each as a percentage of what the shelter
+      needs — indexed to a common base so both belong on one axis. Stones move only
+      when both creatures push together; branches one creature can carry alone.</p>
+    <div class="legend" id="leg-sh"></div>
+    <figure><div id="ch-sh"></div>
+      <figcaption id="cap-sh"></figcaption></figure>
+  </section>
+
+  <section id="sec-voice">
+    <h2>Is the voice worth listening to?</h2>
+    <p class="note">How much better off the creature was doing what it was told than
+      what it chose itself, in condition-drift per second. Above the line, listening
+      helped. Below it, listening cost them — and they are told they may refuse.</p>
+    <div class="legend" id="leg-v"></div>
+    <figure><div id="ch-v"></div>
+      <figcaption id="cap-v"></figcaption></figure>
+  </section>
+
+  <section>
+    <div class="rowbar">
+      <h2 style="margin:0">The numbers</h2>
+      <span class="spacer"></span>
+      <button id="toggle-table" aria-pressed="false">show table</button>
+      <button id="dl">download CSV</button>
+    </div>
+    <p class="note">Every chart above is also a table, because a chart that cannot be
+      read as numbers cannot be checked.</p>
+    <div id="table" hidden></div>
+  </section>
+</div>
+
+<div id="tip" role="status" aria-live="polite"></div>
+
+<script type="module">
+// ── palette, by role ───────────────────────────────────────────────────────
+// Read from the stylesheet rather than duplicated here, so there is exactly one
+// place a colour is defined and the validated values cannot drift out of step
+// with what is actually painted.
+const css = (n) => getComputedStyle(document.documentElement)
+  .getPropertyValue(n).trim();
+const SLOTS = [css("--series-1"), css("--series-2"), css("--series-3")];
+const INK = css("--ink"), INK2 = css("--ink-2"), MUTED = css("--muted");
+const GRID = css("--grid"), AXIS = css("--axis"), SURFACE = css("--surface");
+
+// ── state ──────────────────────────────────────────────────────────────────
+// `slots` maps a run id to the colour index it has claimed. Claimed on select,
+// released on deselect, never reassigned by position — which is what stops a
+// filter repainting the survivors.
+import { Slots, MAX_COMPARE, niceTicks, voicePoints, shelterPoints }
+  from "./dashcore.js";
+
+let runs = [], totals = {}, data = new Map();
+const slots = new Slots(MAX_COMPARE);
+
+const fmt = {
+  pct: (v) => v == null ? "–" : `${(v * 100).toFixed(1)}%`,
+  num: (v) => v == null ? "–" : String(v),
+  rate: (v) => v == null ? "–" : (v >= 0 ? "+" : "") + v.toFixed(4),
+  ago(ts) {
+    if (!ts) return "";
+    const d = new Date(String(ts).replace(" ", "T") + (String(ts).endsWith("Z") ? "" : "Z"));
+    if (isNaN(d)) return String(ts).slice(0, 16);
+    const m = Math.round((Date.now() - d.getTime()) / 60000);
+    return m < 1 ? "just now" : m < 60 ? `${m}m ago`
+         : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
+  },
+};
+const colorOf = (id) => SLOTS[slots.indexOf(id) ?? 0];
+
+async function load() {
+  const r = await fetch("/runs");
+  const d = await r.json();
+  runs = d.runs || [];
+  totals = d.totals || {};
+  // Default selection: the newest run, so the page is never blank when there is
+  // data. Only on the first load — reselecting on every refresh would fight the
+  // reader's own choice.
+  if (!slots.size && runs.length) slots.claim(runs[0].id);
+  await Promise.all(slots.ids().map(fetchRun));
+  render();
+}
+
+async function fetchRun(id) {
+  if (data.has(id)) return;
+  try {
+    const r = await fetch(`/run?id=${encodeURIComponent(id)}`);
+    const d = await r.json();
+    data.set(id, { series: d.series || [], milestones: d.milestones || [] });
+  } catch { data.set(id, { series: [], milestones: [] }); }
+}
+
+async function toggle(id) {
+  const what = slots.toggle(id);
+  if (what === "full") return;          // at the cap; the button already says so
+  if (what === "claimed") await fetchRun(id);
+  render();
+}
+
+// ── tiles ──────────────────────────────────────────────────────────────────
+function renderTiles() {
+  const best = totals.best_agreement;
+  const eph = totals.ephemeral;
+  document.getElementById("backend").outerHTML =
+    `<span class="badge${eph ? " warn" : ""}" id="backend">${
+      totals.backend || "?"}${eph ? " · ephemeral" : ""}</span>`;
+  const tiles = [
+    ["runs recorded", fmt.num(totals.runs), runs[0] ? `latest ${fmt.ago(runs[0].last_seen_at)}` : ""],
+    ["generations", fmt.num(totals.generations), "one row each"],
+    ["best imitation", fmt.pct(best), best == null ? "nothing planned yet" : "across all runs"],
+    ["shelters built", fmt.num(totals.shelters_built),
+      totals.shelters_built ? "runs that finished one" : "none yet"],
+  ];
+  document.getElementById("tiles").innerHTML = tiles.map(([k, v, n]) =>
+    `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div>
+     <div class="n">${n}</div></div>`).join("");
+}
+
+// ── runs table ─────────────────────────────────────────────────────────────
+function renderRuns() {
+  const box = document.getElementById("runs");
+  if (!runs.length) {
+    box.innerHTML = `<div class="empty">No runs recorded yet.<br>
+      Open <a href="/">the garden</a> and leave it running — a row lands every
+      generation.</div>`;
+    return;
+  }
+  const full = slots.full();
+  box.innerHTML = `<table><thead><tr>
+      <th class="pick"></th><th>run</th><th>net</th><th>planner</th>
+      <th>gens</th><th>best imitation</th><th>shelter</th><th>note</th>
+    </tr></thead><tbody>${runs.map((r) => {
+      const on = slots.has(r.id);
+      return `<tr class="${on ? "on" : ""}">
+        <td class="pick"><button data-id="${esc(r.id)}" aria-pressed="${on}"
+          ${!on && full ? "disabled title='three at a time'" : ""}
+          >${on ? "shown" : full ? "—" : "compare"}</button></td>
+        <td class="id">${on ? `<span class="swatch" style="background:${
+          colorOf(r.id)}"></span>` : ""}${esc(r.id)}</td>
+        <td>${esc(r.net_shape || "–")}</td>
+        <td>${esc(r.plan_model || "–")}</td>
+        <td>${fmt.num(r.gens)}</td>
+        <td>${fmt.pct(r.best_agreement)}</td>
+        <td>${r.shelter_at_gen != null
+              ? `gen ${r.shelter_at_gen}`
+              : r.ever_sheltered ? "yes" : "–"}</td>
+        <td>${esc(r.note || "")}</td></tr>`;
+    }).join("")}</tbody></table>`;
+  box.querySelectorAll("button[data-id]").forEach((b) =>
+    b.addEventListener("click", () => toggle(b.dataset.id)));
+}
+
+const esc = (s) => String(s ?? "").replace(/[<>&"]/g,
+  (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
+
+// ── the chart ──────────────────────────────────────────────────────────────
+//
+// Hand-rolled SVG. No library, for the same reason the rest of this project has
+// none: every line of it is readable, and there is nothing to go stale.
+const W = 860, H = 260, PAD = { t: 14, r: 58, b: 30, l: 46 };
+
+/**
+ * One line chart, many series, on ONE axis.
+ *
+ * @param series [{ id, color, points: [{x, y}], label }]
+ * @param opts   { yMin, yMax, yFmt, zero, marks, yLabel }
+ */
+function lineChart(el, series, opts = {}) {
+  const live = series.filter((s) => s.points.length);
+  if (!live.length) {
+    el.innerHTML = `<div class="empty">${opts.empty || "No data yet."}</div>`;
+    return null;
+  }
+  const xs = live.flatMap((s) => s.points.map((p) => p.x));
+  const ys = live.flatMap((s) => s.points.map((p) => p.y));
+  const x0 = Math.min(...xs), x1 = Math.max(Math.max(...xs), x0 + 1);
+  let y0 = opts.yMin != null ? opts.yMin : Math.min(...ys, 0);
+  let y1 = opts.yMax != null ? opts.yMax : Math.max(...ys);
+  if (y1 - y0 < 1e-9) { y1 = y0 + 1; }
+  // A little headroom, so the top line is not welded to the frame.
+  if (opts.yMax == null) y1 += (y1 - y0) * 0.08;
+
+  const px = (v) => PAD.l + (v - x0) / (x1 - x0) * (W - PAD.l - PAD.r);
+  const py = (v) => H - PAD.b - (v - y0) / (y1 - y0) * (H - PAD.t - PAD.b);
+
+  const ticksY = niceTicks(y0, y1, 4);
+  const ticksX = niceTicks(x0, x1, Math.min(6, x1 - x0)).filter(Number.isInteger);
+
+  const parts = [];
+  // Recessive grid: hairline, solid, never dashed.
+  for (const t of ticksY) {
+    parts.push(`<line x1="${PAD.l}" x2="${W - PAD.r}" y1="${py(t)}" y2="${py(t)}"
+      stroke="${GRID}" stroke-width="1"/>`);
+    parts.push(`<text x="${PAD.l - 8}" y="${py(t) + 4}" fill="${MUTED}"
+      font-size="10.5" text-anchor="end">${(opts.yFmt || String)(t)}</text>`);
+  }
+  // A zero rule where zero is meaningful — the voice chart's whole reading is
+  // which side of it a point sits on.
+  if (opts.zero && y0 < 0 && y1 > 0) {
+    parts.push(`<line x1="${PAD.l}" x2="${W - PAD.r}" y1="${py(0)}" y2="${py(0)}"
+      stroke="${AXIS}" stroke-width="1.5"/>`);
+  }
+  for (const t of ticksX) {
+    parts.push(`<text x="${px(t)}" y="${H - PAD.b + 16}" fill="${MUTED}"
+      font-size="10.5" text-anchor="middle">${t}</text>`);
+  }
+  parts.push(`<line x1="${PAD.l}" x2="${W - PAD.r}" y1="${H - PAD.b}"
+    y2="${H - PAD.b}" stroke="${AXIS}" stroke-width="1"/>`);
+
+  // Milestone markers: a hairline where it happened, labelled once at the top.
+  for (const m of (opts.marks || [])) {
+    if (m.x < x0 || m.x > x1) continue;
+    parts.push(`<line x1="${px(m.x)}" x2="${px(m.x)}" y1="${PAD.t}"
+      y2="${H - PAD.b}" stroke="${m.color}" stroke-width="1" opacity="0.4"/>`);
+    parts.push(`<text x="${px(m.x)}" y="${PAD.t - 3}" fill="${m.color}"
+      font-size="9.5" text-anchor="middle" opacity="0.9">${esc(m.short)}</text>`);
+  }
+
+  // 2px lines, and a surface-coloured ring on the end marker so overlapping
+  // series stay separable where they cross.
+  for (const s of live) {
+    const d = s.points.map((p, i) =>
+      `${i ? "L" : "M"}${px(p.x).toFixed(1)},${py(p.y).toFixed(1)}`).join(" ");
+    parts.push(`<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2"
+      stroke-linejoin="round" stroke-linecap="round"/>`);
+    const last = s.points[s.points.length - 1];
+    parts.push(`<circle cx="${px(last.x)}" cy="${py(last.y)}" r="4"
+      fill="${s.color}" stroke="${SURFACE}" stroke-width="2"/>`);
+    // Direct label, so identity never rests on colour alone.
+    parts.push(`<text x="${px(last.x) + 9}" y="${py(last.y) + 4}" fill="${s.color}"
+      font-size="10.5" font-weight="700">${esc(s.label)}</text>`);
+  }
+
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img"
+    aria-label="${esc(opts.aria || "chart")}">${parts.join("")}
+    <g id="cross"></g></svg>`;
+  attachHover(el.querySelector("svg"), live, { px, py, x0, x1, opts });
+  return { x0, x1, y0, y1 };
+}
+
+/** Crosshair and tooltip. A line chart in a browser ships with this. */
+function attachHover(svg, live, { px, py, x0, x1, opts }) {
+  const tip = document.getElementById("tip");
+  const g = svg.querySelector("#cross");
+  const hide = () => { tip.style.opacity = 0; g.innerHTML = ""; };
+  svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("pointermove", (e) => {
+    const r = svg.getBoundingClientRect();
+    const vx = (e.clientX - r.left) / r.width * W;
+    if (vx < PAD.l - 6 || vx > W - PAD.r + 6) return hide();
+    // Nearest generation, not nearest point of one series — so the tooltip reads
+    // as a column across every run rather than snapping between them.
+    const gx = Math.round(x0 + (vx - PAD.l) / (W - PAD.l - PAD.r) * (x1 - x0));
+    const rows = [];
+    for (const s of live) {
+      const p = s.points.reduce((a, b) =>
+        Math.abs(b.x - gx) < Math.abs(a.x - gx) ? b : a);
+      if (Math.abs(p.x - gx) > Math.max(1, (x1 - x0) / 40)) continue;
+      rows.push({ s, p });
+    }
+    if (!rows.length) return hide();
+    g.innerHTML = `<line x1="${px(gx)}" x2="${px(gx)}" y1="${PAD.t}"
+        y2="${H - PAD.b}" stroke="${AXIS}" stroke-width="1"/>`
+      + rows.map(({ s, p }) => `<circle cx="${px(p.x)}" cy="${py(p.y)}" r="5"
+        fill="${s.color}" stroke="${SURFACE}" stroke-width="2"/>`).join("");
+    tip.innerHTML = `<div class="g">generation ${gx}</div>`
+      + rows.map(({ s, p }) => `<div class="r"><i style="background:${s.color}"></i>
+        ${esc(s.label)}<b>${(opts.yFmt || String)(p.y)}</b></div>`).join("");
+    tip.style.opacity = 1;
+    // Flipped near the right edge so the tooltip never leaves the window.
+    const w = tip.offsetWidth;
+    tip.style.left = `${Math.min(e.clientX + 14, window.innerWidth - w - 10)}px`;
+    tip.style.top = `${Math.max(8, e.clientY - 12)}px`;
+  });
+}
+
+function legend(el, series) {
+  // Always present for two or more series; a single series is named by the title
+  // and needs no box.
+  el.innerHTML = series.length < 2 ? "" : series.map((s) =>
+    `<span><span class="i" style="background:${s.color}"></span>${esc(s.label)}</span>`
+  ).join("");
+}
+
+// ── the three charts ───────────────────────────────────────────────────────
+function shortName(id) {
+  // Run ids are timestamps; the tail is what distinguishes them on a label.
+  const s = String(id);
+  return s.length > 14 ? s.slice(5, 16) : s;
+}
+
+function renderCharts() {
+  const chosen = runs.filter((r) => slots.has(r.id));
+
+  // 1 — imitation. The headline: what selection acts on under a planner.
+  const agSeries = chosen.map((r) => ({
+    id: r.id, color: colorOf(r.id), label: shortName(r.id),
+    points: (data.get(r.id)?.series || [])
+      .filter((s) => s.agreement != null)
+      .map((s) => ({ x: s.generation, y: s.agreement })),
+  }));
+  const marks = chosen.flatMap((r) => (data.get(r.id)?.milestones || [])
+    .filter((m) => m.generation != null && /SHELTER|stone/i.test(m.kind))
+    .map((m) => ({ x: m.generation, color: colorOf(r.id),
+                   short: /SHELTER/i.test(m.kind) ? "shelter" : "stone" })));
+  legend(document.getElementById("leg-ag"), agSeries.filter((s) => s.points.length));
+  lineChart(document.getElementById("ch-ag"), agSeries, {
+    yMin: 0, yMax: 1, yFmt: (v) => `${Math.round(v * 100)}%`, marks,
+    aria: "imitation accuracy by generation, one line per run",
+    empty: "No planned generations recorded yet — imitation is only measured while a planner is driving.",
+  });
+  document.getElementById("cap-ag").textContent = agSeries.some((s) => s.points.length)
+    ? "Vertical marks are the first time a stone moved, or a shelter was finished, in that run."
+    : "";
+
+  // 2 — shelter, indexed. Two measures of different size on ONE axis, because
+  // both are expressed as a share of their own requirement.
+  const shSeries = [];
+  for (const r of chosen) {
+    const rows = data.get(r.id)?.series || [];
+    if (!rows.length) continue;
+    shSeries.push({
+      id: r.id + ":stones", color: colorOf(r.id), label: `${shortName(r.id)} stones`,
+      points: shelterPoints(rows, "stones", 3),
+    });
+    shSeries.push({
+      id: r.id + ":branches", color: colorOf(r.id), label: `${shortName(r.id)} roof`,
+      points: shelterPoints(rows, "branches", 6),
+      dim: true,
+    });
+  }
+  legend(document.getElementById("leg-sh"), shSeries);
+  lineChart(document.getElementById("ch-sh"), shSeries, {
+    yMin: 0, yMax: 1, yFmt: (v) => `${Math.round(v * 100)}%`,
+    aria: "shelter completion by generation",
+    empty: "Nothing built yet.",
+  });
+  document.getElementById("cap-sh").textContent = shSeries.length
+    ? "Both at 100% is a finished shelter: three stones and six branches."
+    : "";
+
+  // 3 — the experiment. A difference around zero, which is why this one gets a
+  // zero rule: the sign is the whole reading.
+  const vSeries = chosen.map((r) => ({
+    id: r.id, color: colorOf(r.id), label: shortName(r.id),
+    // own MINUS voice, because both are condition-drift where LOWER is better —
+    // so a positive difference means the voice's instructions cost them less than
+    // their own choices did. Subtracting the other way round would put "listening
+    // helped" below the line and invert the only reading this chart has.
+    points: voicePoints(data.get(r.id)?.voice),
+  })).filter((s) => s.points.length);
+  legend(document.getElementById("leg-v"), vSeries);
+  lineChart(document.getElementById("ch-v"), vSeries, {
+    zero: true, yFmt: (v) => v.toFixed(3),
+    aria: "how much better off the creature was following the voice, by generation",
+    empty: "No verdict yet — this needs a few instructions given AND a few self-chosen plans, so the comparison is fair.",
+  });
+  document.getElementById("cap-v").textContent = vSeries.length
+    ? "Above zero, your instructions left them better off than their own judgement did."
+    : "";
+}
+
+// ── table view ─────────────────────────────────────────────────────────────
+function renderTable() {
+  const box = document.getElementById("table");
+  const chosen = runs.filter((r) => slots.has(r.id));
+  const rows = chosen.flatMap((r) => (data.get(r.id)?.series || [])
+    .map((s) => ({ run: shortName(r.id), ...s })));
+  if (!rows.length) { box.innerHTML = `<div class="empty">Nothing selected.</div>`; return; }
+  const cols = ["run", "generation", "agreement", "best_agreement", "fitness",
+                "stones", "branches", "shelter_done", "lessons", "planner_on"];
+  box.innerHTML = `<div style="overflow-x:auto"><table><thead><tr>${
+    cols.map((c) => `<th>${c.replace(/_/g, " ")}</th>`).join("")
+  }</tr></thead><tbody>${rows.map((r) => `<tr>${cols.map((c) => {
+    const v = r[c];
+    return `<td>${c === "agreement" || c === "best_agreement"
+      ? (v == null ? "–" : (v * 100).toFixed(1) + "%")
+      : (v == null ? "–" : esc(v))}</td>`;
+  }).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+
+function render() {
+  renderTiles();
+  renderRuns();
+  renderCharts();
+  renderTable();
+}
+
+document.getElementById("refresh").addEventListener("click", async () => {
+  data.clear();
+  await load();
+});
+document.getElementById("toggle-table").addEventListener("click", (e) => {
+  const box = document.getElementById("table");
+  box.hidden = !box.hidden;
+  e.target.setAttribute("aria-pressed", String(!box.hidden));
+  e.target.textContent = box.hidden ? "show table" : "hide table";
+});
+document.getElementById("dl").addEventListener("click", () => {
+  const first = slots.ids()[0];
+  if (first) location.href = `/export.csv?id=${encodeURIComponent(first)}`;
+});
+
+// Refreshed on a timer, because a run in progress writes a row every 150 seconds
+// and a dashboard that needs reloading to show it is a screenshot.
+load();
+setInterval(async () => {
+  if (document.hidden) return;
+  data.clear();
+  await load();
+}, 30000);
+</script>
