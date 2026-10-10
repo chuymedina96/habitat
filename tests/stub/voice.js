@@ -103,6 +103,9 @@ export class Ears {
       }
     }
     this.heard[WORDS.indexOf(hit)] = 1;
+    // A hit supersedes an older miss, or the line falls back to the miss once
+    // the flash fades and reports a sentence you are no longer saying.
+    this.lastMiss = null;
     this.lastWord = { word: hit, said, at: performance.now() };
     this.onWord(hit, said);
   }

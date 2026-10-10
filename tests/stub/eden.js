@@ -3070,6 +3070,20 @@ const ears = new Ears((word, said) => {
 
 let micStatus = "", micStatusAt = 0;
 
+// Which mind actually took in the last thing said, for the hearing line.
+//
+// That line used to report only the network's side — "not a signal it knows" —
+// which read as the whole creature failing to understand, even while the planner
+// had understood perfectly and was answering. And when nothing that understands
+// language WAS listening, it never said why, so "it keeps calling me a strange
+// sound" had no visible cause.
+function whoHeard(c) {
+  if (!c.alive) return "it is dead — TAB to another";
+  if (isPlanned(c)) return "the planner heard every word";
+  if (!plannerOn) return "planner off (O) — only the network hears you";
+  return "you are driving (E) — only the network hears you";
+}
+
 // ── the explainer ────────────────────────────────────────────────────────
 //
 // 26 panels of live numbers and no way to tell which of them is a neural network,
@@ -3710,8 +3724,8 @@ function updateHud(c, fwd, turn, eat) {
   hearing.textContent = (ears.error && freshStatus) ? ears.error
     : ears.unsupported ? "no speech in this browser — type below instead"
     : !ears.listening ? "press M to listen"
-    : recent ? `"${ears.lastWord?.said || flashMsg}" → ${flashMsg}`
-    : ears.lastMiss ? `"${ears.lastMiss}" → not a signal it knows`
+    : recent ? `"${ears.lastWord?.said || flashMsg}" → ${flashMsg} · ${whoHeard(c)}`
+    : ears.lastMiss ? `"${ears.lastMiss}" → no network signal · ${whoHeard(c)}`
     : "listening…";
   if (speaking) hearing.textContent += "  · speaking";
   hearing.style.color = recent ? "#e8c86a" : ears.listening ? "#6fc98a" : "#61735f";
