@@ -212,7 +212,7 @@ const HTML = `
     <h2>Start here</h2>
     <p>Two creatures live in this garden. Neither was programmed with what to do.
       Each has to find food and water or it dies, and each has a small
-      <b>neural network</b> for a brain — which in practice means a few thousand
+      <b>neural network</b> for a brain — which in practice means about 29,700
       numbers that turn what its eyes see into how its legs move.</p>
     <p>They were told exactly one thing, and nothing else: <b>eat from any tree
       here, except the one in the middle.</b></p>
@@ -233,8 +233,9 @@ const HTML = `
         <div class="t"><span class="hi">The planner — the deliberation</span>
           <span class="cost paid">costs tokens</span></div>
         <div class="d"><b class="modelname">a large language model</b> —
-          whichever one the server is configured with. Every ~9 seconds it
-          receives the creature's actual
+          whichever one the server is configured with. Whenever something
+          changes — a need gets urgent, rain starts, you speak — and at most every
+          ~9 seconds, it receives the creature's actual
           rendered eye-view <b>as an image</b>, plus its hunger, thirst, warmth
           and surroundings. It replies with <b>one goal from a fixed list of
           14</b> — <code>eat</code>, <code>drink</code>,
@@ -287,8 +288,8 @@ const HTML = `
       <div class="step net"><span class="n">5</span><div>Meanwhile the
         <em>small network</em> read the same frame and wanted to turn
         <em>right</em>. It was wrong, it is told so, and its dials move a
-        fraction toward the answer. <em>That is the only real learning signal
-        it ever gets.</em></div></div>
+        fraction toward the answer. <em>That is the only place it is ever told
+        what the right answer was.</em></div></div>
       <div class="step"><span class="n">6</span><div>He eats. Hunger drops to
         <em>0.12</em>. The goal is scored <em>worked</em>, and
         <code>eat: worked 5 of 5 times</code> goes into what he has learned.</div></div>
@@ -374,6 +375,14 @@ const HTML = `
     <p><b>To the planner, fully.</b> <span class="hi">The language model</span> understands
       anything you type. "Go stand by the water and wait" needs no training at
       all — which is exactly the gap between the two layers, made visible.</p>
+    <p><b>Who answers you.</b> Every sentence reaches both minds at once: the
+      network gets its seven-channel version, the planner gets your actual words.
+      The reply you hear comes from <b>whichever one is steering</b>. With the
+      planner on, it is the planner's own sentence — the same mind that just chose
+      what to do — so what it says and what it then does cannot contradict each
+      other. Press <kbd>O</kbd> and the network answers instead, and for anything
+      outside its seven words the honest answer is that it heard a sound it cannot
+      decode.</p>
   </section>
 
   <section>

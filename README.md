@@ -1,81 +1,88 @@
 # Eden
 
-Two creatures in a garden. Each has a neural network for a brain, sees the world
-through a fan of vision rays, and has to find food and water or die.
+Two creatures in a 3D garden. Each has a neural network for a brain, sees the
+world through its own low-resolution eye, and has to find food and water or die.
 
 Built to **show people what a neural network actually is** — not as a metaphor,
 but as numbers you can watch change while a thing moves around because of them.
 
-```bash
-python3 -m venv .venv
-.venv/bin/pip install numpy pygame-ce
+Live: https://eden-garden-aed5ccf78717.herokuapp.com/ — new to the ideas? Read
+[docs/CRASH_COURSE.txt](docs/CRASH_COURSE.txt) first.
 
-.venv/bin/python main.py                 # watch
-.venv/bin/python main.py --train 40      # evolve 40 generations first
+```bash
+GEMINI_API_KEY=... ./run.sh              # or MIND_API_KEY + MIND_BASE_URL for OpenAI
+open http://127.0.0.1:8420               # the address run.sh prints
+bash tests/smoke.sh                      # every test
 ```
 
 | key | |
 |---|---|
+| type below | say anything to the creature in focus |
+| `M` | talk out loud instead of typing |
+| `E` | **take / release control** (WASD to move) |
+| `O` | planner on / off — off is reflex networks only, free |
 | `TAB` | switch creature |
-| `E` | **take / release control** |
-| `WASD` or arrows | move · `SPACE` eat |
-| `N` / `R` | next generation / reset |
-| `V` | toggle vision rays |
-| `F` / `P` | fast-forward / pause |
+| `G` / `N` | praise / scold — moves real weights |
+| `H` | hide the panel |
+
+`main.py` is the original 2D pygame prototype (`python main.py`). It still runs,
+but everything below describes the web version in `web/` and `server/`.
 
 ---
 
 ## What's on screen
 
-**Top — the garden.** Red fruit, blue pools, the Tree at the centre. The
-translucent fan out of the selected creature is its vision, coloured by whatever
-each ray hit — you see exactly what it sees, as it sees it.
+**The garden.** Fruit, rivers, the Tree at the centre with its golden fruit,
+branches and stones for a shelter, rain. **What it sees** shows the creature's
+real eye at the resolution its network receives — 24×18, two colour channels.
 
-**Bottom — the mind.** 69 inputs, 24 hidden units, 3 outputs, live. Green
-positive, red negative, brightness is magnitude.
+**The mind.** `915 → 32 → 12`, live: 864 vision values, 4 needs, 7 word
+channels, 8 signals from the other creature, and its own 32 hidden values from
+the previous frame (short-term memory). Out come forward, turn, eat, push, and
+8 signal units the other creature hears. About 29,700 weights. Green positive,
+red negative, brightness is magnitude.
+
+**Who is deciding.** A language model — the planner — picks one goal from a
+fixed list of 14 whenever something changes, at most every ~9 seconds per
+creature, looking at the same eye image. The small network still runs every
+frame and its own opinion is shown beside the planner's.
 
 Watch them together and the point lands on its own: the creature turned because
 a number changed.
 
-## Playing it
+## Talking to them
 
-Press `E` and you're driving. WASD to move, SPACE to eat.
-
-**The brain does not stop when you take over.** It keeps reading the garden and
-choosing actions, and the panel shows what it *wanted* to do beside what you
-actually did. Steering a creature while watching its brain disagree with you is
-the most direct way to feel what the network is for — and when a trained one
-starts agreeing with you, that's the lesson landing.
-
-Player input goes through the same three numbers a brain outputs — forward,
-turn, eat — rather than a separate movement path. Human and network stay exactly
-comparable, which is the only reason that side-by-side means anything.
+A sentence reaches both minds. The network gets it squeezed onto 7 word
+channels (come, stop, eat, follow, no, good, don't) as **input neurons, never
+commands** — obedience has to be learned. The planner gets your actual words.
+The reply you hear comes from whichever one is steering, so what a creature says
+and what it then does cannot contradict each other.
 
 ---
 
 ## Why it's built this way
 
-**The static scene is baked once.** Grass, pools, the Tree and every shadow
-never change, so they are drawn into one Surface at startup and blitted whole —
-one operation per frame instead of thousands. Only creatures, fruit and rays are
-drawn live. Measured: **10ms to bake, 2ms per frame**, about 500fps of headroom.
-That is what lets the garden look like a place rather than like circles.
+**Two minds, on purpose.** Slow, expensive deliberation (the planner) chooses
+goals; a fast, free reflex (the network) runs every frame. The steering between
+them is deliberately dumb — face the target, walk — so all the intelligence sits
+in choosing the target.
 
-**Rays, not pixels.** The realistic choice is to render a retina and feed it to a
-CNN. That would be a black box, which defeats the entire purpose — and it is the
-thing that would turn a smooth simulation into a slideshow. Rays can be *drawn*,
-so a viewer sees the input and the behaviour at once.
+**A tiny retina, not a real picture.** A full image would need a black-box CNN
+and could not be drawn on screen. 24×18 can be shown exactly as the network
+receives it.
 
-**Small brain.** 24 hidden units is enough for behaviour that looks purposeful
+**Small brain.** 32 hidden units is enough for behaviour that looks purposeful
 and small enough to fit on screen. A bigger network would be more capable and
 teach nobody anything.
 
-**Numpy, no framework.** Every line of the forward pass is readable, and nothing
-stands between someone and running it.
+**No framework.** The forward pass and backpropagation are hand-written in
+`web/brain.js`. Nothing stands between someone and reading it.
 
-**Evolution, not gradient descent.** There is no labelled "correct move" to
-imitate. Neuroevolution is also watchable: the population is two, and selection
-is one line of code.
+**Three ways to learn, each crediting the right thing.** Evolution selects on
+survival when the network drives; reinforcement comes from your praise and from
+the world judging whether a command was obeyed; and when the planner drives, the
+network learns by imitating it — and evolution selects the best *student*
+instead, because survival there was the planner's doing.
 
 ---
 

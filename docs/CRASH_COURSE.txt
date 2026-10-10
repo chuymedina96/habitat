@@ -1,0 +1,667 @@
+================================================================================
+                         EDEN — A CRASH COURSE
+          The ideas behind the project, and where each one lives in the code
+================================================================================
+
+  How to read this: every section has two halves.
+
+      THE IDEA    — the concept in plain words, no code.
+      IN EDEN     — what we actually built, with real numbers and file names.
+
+  Read the IDEA halves first if you only have ten minutes. Come back for the
+  IN EDEN halves when you are about to change something or explain it to
+  someone.
+
+  Two corrections to things said in chat, up front:
+    - The creature's network has 32 hidden neurons, not 24. The README still
+      says 24; that number is from the older 2D version.
+    - When the AI planner is steering, the network DOES still learn — by
+      copying the planner (section 9). What it does not do in that mode is
+      learn "come/stop" obedience from you.
+
+
+--------------------------------------------------------------------------------
+ CONTENTS
+--------------------------------------------------------------------------------
+
+   PART 1 — NEURAL NETWORKS FROM ZERO
+     1. A neuron
+     2. A network (layers)
+     3. Weights are the whole brain
+     4. "Thinking" = one forward pass
+
+   PART 2 — HOW A NETWORK GETS GOOD
+     5. Evolution (try, keep the best, copy with mistakes)
+     6. Reinforcement (treats and scolds)
+     7. The credit problem, and memory traces
+     8. Supervised learning / backpropagation
+     9. Imitation (the student copies the teacher)
+
+   PART 3 — THE PIECES THAT MAKE EDEN SPECIAL
+    10. Senses: what goes IN
+    11. Actions: what comes OUT
+    12. Short-term memory (recurrence)
+    13. Two brains: the reflex net and the AI planner
+    14. Your voice
+    15. The creatures talking to each other (two channels)
+    16. The honesty rule
+
+   PART 4 — THE WHOLE LOOP, AND A GLOSSARY
+    17. One frame, start to finish
+    18. Glossary
+    19. Map of the code
+
+
+================================================================================
+ PART 1 — NEURAL NETWORKS FROM ZERO
+================================================================================
+
+--------------------------------------------------------------------------------
+ 1. A NEURON
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   A neuron is a tiny calculator. It takes some numbers in, and gives ONE
+   number out.
+
+   It does three things:
+
+     a) Multiplies each input by a WEIGHT (how much it cares about that input).
+     b) Adds them all up, plus a BIAS (its default leaning).
+     c) Squashes the total into a fixed range, here -1 to +1.
+
+       input 1 (0.8) ──× 2.0 ──┐
+       input 2 (0.1) ──× -1.0 ─┼──► sum = 1.5 ──► squash ──► 0.91
+       input 3 (0.5) ──× 0.0 ──┘     (+ bias 0)
+
+   In that example the neuron cares a lot about input 1, dislikes input 2,
+   and ignores input 3 completely. That "caring" — the weights — is all it is.
+
+   The squash function is called TANH. It turns any number into something
+   between -1 and +1: big positive -> close to +1, big negative -> close to -1,
+   zero -> zero. Without the squash, stacking neurons would collapse into one
+   big multiplication and could not learn anything interesting.
+
+   When a neuron's output is near +1 or -1 we say it is "firing" or "lit".
+   Near 0, it is quiet.
+
+ IN EDEN
+
+   web/brain.js — the whole thing is about 200 lines of plain JavaScript, on
+   purpose, so anyone can read it. No AI library. The `think()` function is the
+   multiply-add-squash above, done for every neuron.
+
+   On screen, the bottom panel shows neurons as dots: green = positive,
+   red = negative, brightness = how strongly.
+
+
+--------------------------------------------------------------------------------
+ 2. A NETWORK (LAYERS)
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   Put many neurons side by side and you get a LAYER. Feed one layer's outputs
+   into the next layer and you get a NETWORK.
+
+       INPUT LAYER          HIDDEN LAYER          OUTPUT LAYER
+       (the senses)         (the "thinking")      (the decisions)
+
+        o ─┐                  ┌─ o ─┐
+        o ─┼───────────────── ┼─ o ─┼──────────── o  "go forward"
+        o ─┼──  every input   ┼─ o ─┼── every ─── o  "turn"
+        o ─┼──  connects to   ┼─ o ─┼── hidden ── o  "eat"
+        o ─┘    every hidden  └─ o ─┘   to every
+
+   - INPUT neurons are not really calculators — they just hold the senses
+     (what it sees, how hungry it is...).
+   - HIDDEN neurons are where combinations get noticed: "red thing ahead AND
+     I'm hungry". Nobody tells them what to notice; that comes from the weights.
+   - OUTPUT neurons are the decisions.
+
+   "Hidden" just means you don't feed them or read them directly — they sit in
+   the middle. "A 32-neuron brain" means 32 neurons in that middle layer.
+
+ IN EDEN
+
+   Each creature's network is:
+
+       915 inputs  ──►  32 hidden neurons  ──►  12 outputs
+
+   The 915 inputs and 12 outputs are broken down in sections 10 and 11.
+   Created in web/eden.js:  new Brain(N_SENSES, N_HIDDEN, N_OUT)
+
+
+--------------------------------------------------------------------------------
+ 3. WEIGHTS ARE THE WHOLE BRAIN
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   Every connection (every line in the diagram above) has a weight. The
+   network's "personality", "knowledge" and "skills" are nothing but those
+   numbers. Two creatures with identical bodies behave differently only because
+   their weights differ.
+
+   A brand-new network has RANDOM weights, so it behaves randomly. Making it
+   good means finding better weights. Every learning method in Part 2 is just a
+   different strategy for changing the weights.
+
+ IN EDEN
+
+   915 × 32 + 32 × 12  =  29,664 weights   (plus 44 biases)
+
+   That is the creature's entire mind. When the game saves "the best brain",
+   it is saving that list of ~29,700 numbers. Weights are kept between -2 and
+   +2 so nothing runs away.
+
+
+--------------------------------------------------------------------------------
+ 4. "THINKING" = ONE FORWARD PASS
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   Running the network once — senses in, decisions out — is called a FORWARD
+   PASS. There is no thinking beyond that. No inner voice, no plan. Senses go
+   in, numbers flow left to right, decisions come out. That is why we call this
+   kind of brain a REFLEX: it reacts to the present moment.
+
+ IN EDEN
+
+   Each creature does one forward pass every simulation step, many times a
+   second. `feel()` in web/eden.js packs the senses into one list of 915
+   numbers and calls `brain.think()`.
+
+   This is what "the creature turned because a number changed" means: you can
+   watch an input change, see hidden neurons light up, and see the turn output
+   move — all on screen at the same moment.
+
+
+================================================================================
+ PART 2 — HOW A NETWORK GETS GOOD
+================================================================================
+
+ All four methods below do the same job — change the weights — but they differ
+ in WHERE the "that was good / that was bad" signal comes from. Eden uses all of
+ them, at different times.
+
+     METHOD           THE SIGNAL COMES FROM             EDEN FILE / FUNCTION
+     ---------------  --------------------------------  --------------------------
+     Evolution        who survived longest              eden.js  nextGeneration()
+     Reinforcement    a reward or punishment, later     brain.js reinforce()
+     Supervised       a known correct answer, now       brain.js learn()
+     Imitation        the planner's choice = "correct"  eden.js  learnFromPlanner()
+
+
+--------------------------------------------------------------------------------
+ 5. EVOLUTION (try, keep the best, copy with mistakes)
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   You don't need to know HOW to improve a brain to improve it. You only need
+   to know which brains did better.
+
+     1. Let a few creatures live.
+     2. Score them (how long did they survive?). The score is called FITNESS.
+     3. Keep the best one exactly as it is.            <- called ELITISM
+     4. Make copies of it with small random changes.   <- called MUTATION
+     5. Repeat. Each round is a GENERATION.
+
+   Over many generations, random changes that happened to help get kept, and
+   ones that hurt get thrown away. Nobody designs the improvement. This is
+   called NEUROEVOLUTION (evolving neural networks).
+
+   Why elitism matters: if every child is mutated, a lucky champion can be
+   lost forever. Keeping one exact copy means you never go backwards.
+
+ IN EDEN
+
+   - fitness: mostly how long it stayed alive, plus food eaten, minus a penalty
+     for eating from the forbidden Tree, plus credit for helping the other
+     creature (web/eden.js, `get fitness()`).
+   - mutation: about 10% of weights get a small random nudge
+     (brain.js `mutate()`).
+   - children: creatures can now also have a child that mixes both parents'
+     weights (CROSSOVER, web/lineage.js). A child can't feed itself and only
+     grows if an adult gives up some of its own food.
+
+   A real bug this project had: evolution was "running" for weeks with the
+   generation counter going up, but nothing was being selected. A counter
+   going up is not proof that learning is happening — which is why there is
+   now a test for it (tests/evolution_test.mjs).
+
+
+--------------------------------------------------------------------------------
+ 6. REINFORCEMENT (treats and scolds)
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   Like training a dog. The animal does something; afterwards you say "good"
+   or "no". The good/bad signal is called a REWARD (or punishment).
+
+   For a network: when a reward arrives, strengthen the connections that were
+   active — they get more likely to happen again. When a punishment arrives,
+   weaken them.
+
+   The catch: you only learn WHETHER it was good, never WHAT you should have
+   done instead. That makes it slow, but it works without anyone knowing the
+   right answer.
+
+ IN EDEN
+
+   - Saying "good" or "no"/"don't" calls `brain.reinforce(+1)` or `(-1)` on the
+     creature you're looking at.
+   - Saying "come", "stop", "eat" or "follow" starts a 5-second test
+     (`commandIssued()`). The game then measures what actually happened — did
+     it get closer to you? did it eat? — and rewards or punishes the network
+     based on that (`judgeObedience()`). You don't press a button to grade it;
+     the world grades it.
+
+
+--------------------------------------------------------------------------------
+ 7. THE CREDIT PROBLEM, AND MEMORY TRACES
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   Rewards arrive late. You say "come", the creature walks for 3 seconds, THEN
+   it gets rewarded. But by then the neurons active right now are not the ones
+   that made it walk 3 seconds ago. Reward the current state and you reward
+   the wrong thing.
+
+   This is called the CREDIT ASSIGNMENT problem: which past action deserves
+   credit?
+
+   The fix is an ELIGIBILITY TRACE: each connection keeps a fading memory of
+   how active it was recently. When the reward lands, it goes to whatever was
+   busy over the last few seconds, weighted toward the most recent. It's how
+   an animal can learn from a treat that arrives after the trick.
+
+ IN EDEN
+
+   brain.js keeps a trace for every weight (`eIn`, `eHid`, `eOut`), updated
+   each step. When you give a command, the trace is wiped first
+   (`clearTrace()`), so the creature is only judged on what it did AFTER you
+   spoke.
+
+
+--------------------------------------------------------------------------------
+ 8. SUPERVISED LEARNING / BACKPROPAGATION
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   The fastest kind of learning is when you KNOW the right answer. "In this
+   situation you should have turned left." Then you can measure the ERROR —
+   how far off the output was — and nudge every weight in the direction that
+   makes the error smaller.
+
+   Working out which way to nudge each weight, layer by layer from the output
+   backwards, is called BACKPROPAGATION. The size of each nudge is the
+   LEARNING RATE: too big and it overshoots, too small and it barely learns.
+
+   This is how almost all modern AI (including ChatGPT) is trained — but it
+   needs a "right answer" for every example, and in a garden nobody has one...
+   which is what section 9 solves.
+
+ IN EDEN
+
+   brain.js `learn(target, mask, lr)`. Readable backpropagation for a single
+   hidden layer, written out by hand.
+
+
+--------------------------------------------------------------------------------
+ 9. IMITATION (the student copies the teacher)
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   If you have a teacher who is already good, treat each of the teacher's
+   choices as the right answer and train the student to predict it. This is
+   called BEHAVIOURAL CLONING, or DISTILLATION when the teacher is a big model
+   and the student is a small one.
+
+   It's how a big, slow, expensive AI's skill can be squeezed into a tiny,
+   fast, free one.
+
+ IN EDEN
+
+   This is one of the most interesting parts of the project.
+
+   When the AI planner is steering a creature (section 13), the small network
+   is still running every frame and making its own guess. Each frame:
+
+     1. Look at what the network wanted to do (its own opinion).
+     2. Compare it to what the planner actually did.
+     3. Record how close they were — the AGREEMENT %, shown on screen.
+     4. Use the planner's move as the right answer and run `learn()`.
+
+   (web/eden.js, `learnFromPlanner()`.) Only the 4 action outputs are taught.
+   The 8 "talk" outputs are deliberately left alone — see section 15.
+
+   And evolution switches what it selects for: when the planner is driving,
+   the best brain is the best STUDENT (highest agreement), not the one whose
+   creature survived longest — because survival was the planner's doing.
+   Selecting on survival there would reward a network for work it didn't do.
+
+
+================================================================================
+ PART 3 — THE PIECES THAT MAKE EDEN SPECIAL
+================================================================================
+
+--------------------------------------------------------------------------------
+ 10. SENSES: WHAT GOES IN  (the 915 inputs)
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   A network only knows what you feed it. If something isn't in the inputs,
+   it does not exist for the creature, no matter how much training you do.
+   Choosing the inputs is one of the most important design decisions.
+
+   Inputs also need to be on similar scales. If vision is huge and hunger is
+   tiny, the network effectively can't hear hunger. Multiplying a quiet input
+   up so it can be heard is called a GAIN.
+
+ IN EDEN
+
+     WHAT                        HOW MANY   NOTES
+     --------------------------  --------   -----------------------------------
+     Vision                         864     A 24×18 grid of what its own eye
+                                            sees, two colour channels each.
+                                            Rendered from the creature's own
+                                            camera at low resolution.
+     Needs                            4     hunger, thirst, energy, coldness.
+                                            All 0 = fine, 1 = urgent. (Gain ×4)
+     Hearing YOUR voice               7     one per word: come, stop, eat,
+                                            follow, no, good, dont.   (Gain ×6)
+     Hearing the OTHER creature       8     its 8 "talk" outputs, fainter the
+                                            further away it is.       (Gain ×4)
+     Its own last thought            32     memory — see section 12.
+     --------------------------  --------
+     TOTAL                          915
+
+   Why vision is a small blurry grid and not a real picture: a real image
+   would need a much bigger, black-box network, and you couldn't draw it on
+   screen. The point of Eden is that you can SEE what goes in.
+
+
+--------------------------------------------------------------------------------
+ 11. ACTIONS: WHAT COMES OUT  (the 12 outputs)
+--------------------------------------------------------------------------------
+
+ IN EDEN
+
+     4 action outputs:   forward, turn, eat, push
+     8 "concept" outputs: they do nothing to the body. They are broadcast for
+                          the other creature to hear (section 15).
+
+   "push" is a real choice: stones only move if BOTH creatures push the same
+   stone at the same time. Cooperation has to be chosen, not stumbled into.
+
+
+--------------------------------------------------------------------------------
+ 12. SHORT-TERM MEMORY (RECURRENCE)
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   A pure reflex has no past. It can't represent "I was just here" or "you
+   said come a second ago". Every decision is about one frozen instant.
+
+   The classic fix: feed the hidden layer's output from last frame back in as
+   extra inputs this frame. Now this thought is partly made of the last one.
+   A network that loops back on itself is called RECURRENT. This simplest
+   version is called an ELMAN NETWORK.
+
+   It's short-term memory — a few seconds of "what was I doing" — not memories
+   of yesterday.
+
+ IN EDEN
+
+   The 32 hidden values from last frame come back as 32 of the inputs. They're
+   multiplied by 0.9 each time (`MEM_LEAK`), so anything not actively refreshed
+   fades to about a third within a second. Forgetting is the default; holding
+   on has to be learned. Tested in tests/memory_test.mjs — including that it
+   doesn't lock up with every neuron stuck at the max.
+
+
+--------------------------------------------------------------------------------
+ 13. TWO BRAINS: THE REFLEX NET AND THE AI PLANNER
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   Your own head arguably runs two systems:
+     - FAST and automatic: catching a ball, flinching. Cheap, instant, dumb.
+     - SLOW and deliberate: deciding to go to the kitchen. Expensive, smart.
+
+   Eden copies that split.
+
+ IN EDEN
+
+     REFLEX NET (the small network)          AI PLANNER (a large language model)
+     ------------------------------------    -------------------------------------
+     29,700 weights, runs in your browser    a big model (e.g. GPT) on the server
+     every frame, free                       every 9–30 seconds, costs money
+     sees the blurry vision grid             sees a picture from the creature's
+                                             eye + a text summary of its state
+     no language at all                      understands any language
+     outputs: forward / turn / eat / push    outputs: a GOAL from a fixed list,
+                                             plus a sentence to say and a reason
+     learns: evolution, reinforcement,       doesn't learn its weights; it reads
+       imitation                             a record of what worked before
+
+   The planner can only pick from a fixed menu of goals (eat, drink,
+   get_branch, push_stone, feed_child, follow_other, wait, go_look,
+   eat_the_tree, ...). A planner that could write anything couldn't be
+   executed; one that picks a verb can.
+
+   Who steers:
+     - Planner ON (default, toggle with O): the planner picks the goal, simple
+       steering code walks there, and the reflex net watches and learns by
+       copying (section 9). Its own opinion is still shown, so you can watch
+       the two disagree.
+     - Planner OFF, or you take control with E: the reflex net steers.
+
+   "Picture every 9 seconds": each creature's planner can be asked at most
+   once every 9 seconds (web/mindclient.js THROTTLE.plan), and only when
+   something actually changed — hunger crossed a threshold, it started
+   raining, you spoke. Each call includes one low-resolution frame from the
+   creature's eye.
+
+   Files: web/planner.js (deciding + steering), server/mind.py (the prompts
+   and the calls to the AI provider).
+
+
+--------------------------------------------------------------------------------
+ 14. YOUR VOICE
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   The key design decision: a spoken word is a SENSE, not a COMMAND.
+
+   If "come" pulled a lever that moved the creature, it would be a remote
+   control and prove nothing. Instead the word shows up as an input neuron,
+   exactly like seeing a fruit. Whether that input changes anything depends
+   entirely on the weights — so obedience has to be LEARNED. You can watch it
+   ignore you, reinforce it, and watch it start listening. That arc is the
+   demo.
+
+ IN EDEN — what happens to one sentence
+
+     you speak
+        │
+        ▼
+     browser turns speech into text            (web/voice.js, Chrome's
+        │                                       built-in speech recognition)
+        ├──────────────────────────────┐
+        ▼                              ▼
+   FOR THE REFLEX NET               FOR THE PLANNER
+   squeeze it to 1 of 7 words       the full sentence, as-is
+   ("ven aquí" -> come, via a       ("go stand by the water and
+    keyword check, then a cheap      wait for me")
+    AI call if that misses)              │
+        │                                ▼
+        ▼                          it re-plans immediately, picks a
+   that word's input neuron        goal, and its sentence is SPOKEN
+   jumps to 1, fades over ~2s      back to you as the creature's reply
+        │
+        ▼
+   goes through the weights
+   like any other sense — may
+   do something, may do nothing
+        │
+        ▼
+   "good"/"no" nudge the weights
+   right away; "come"/"stop"/
+   "eat"/"follow" start a 5-second
+   test the world grades
+
+   The fix from 2026-10-10: the reply you hear now comes from whichever mind
+   is steering. Before, the reflex net's side ("I heard a sound I can't
+   decode") was always the one spoken aloud, even while the planner had
+   understood you and was doing what you asked.
+
+
+--------------------------------------------------------------------------------
+ 15. THE CREATURES TALKING TO EACH OTHER (two channels)
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   Can communication EMERGE — a shared signal that nobody designed? Picture
+   one creature's neuron firing near water, and the other evolving to head for
+   water when it "hears" that neuron. Nobody defined a word, yet a signal now
+   has a meaning both sides use. That would be language from scratch.
+
+ IN EDEN
+
+   Channel 1 — RAW SIGNALS (neural net to neural net, no language):
+     Each creature's 8 concept outputs go straight into the other creature's
+     8 hearing inputs, fainter with distance. Nobody tells a unit what to mean.
+     Afterwards, the game MEASURES what each unit actually correlates with
+     ("fires mostly near water", "fires when holding a branch") and labels it
+     from that — or shows "—" if it never settled on anything.
+     (web/lexicon.js: "the firing is theirs, the word is ours".)
+
+   Channel 2 — SENTENCES (planner to planner):
+     When the planner is on, the creatures also talk in real sentences. Each
+     line goes into the OTHER creature's planner as a message it can agree to,
+     refuse or bargain over — so talk changes what gets done.
+
+
+--------------------------------------------------------------------------------
+ 16. THE HONESTY RULE
+--------------------------------------------------------------------------------
+
+ THE IDEA
+
+   It's very easy to fool yourself with AI. Write "the creature cooperates" in
+   a prompt, watch it say it cooperates, and you've proved nothing — you just
+   read your own sentence back.
+
+ IN EDEN
+
+   The project's governing rule: every claim about the creatures is MEASURED
+   from the world, never asserted in a prompt.
+     - "Did eating work?"   -> count fruit before and after, don't ask the AI.
+     - "Does listening to you help?" -> compare how fast its condition worsened
+       while following you vs. while choosing for itself. The planner is shown
+       that record and may refuse you if following you has been costing it.
+     - Every such test is written to be able to come out BOTH ways. A test that
+       can only say "yes" is decoration.
+   The screen labels what was MEASURED separately from what an AI WROTE.
+
+
+================================================================================
+ PART 4 — THE WHOLE LOOP, AND A GLOSSARY
+================================================================================
+
+--------------------------------------------------------------------------------
+ 17. ONE FRAME, START TO FINISH
+--------------------------------------------------------------------------------
+
+   Every simulation step, for each creature:
+
+     1. SENSE   Render its eye to a tiny image -> 864 vision numbers.
+                Add needs, your words, the other's signals, its last thought.
+                = 915 numbers.                                 feel()
+     2. THINK   One forward pass through 29,700 weights -> 12 outputs.
+                                                               brain.think()
+     3. DECIDE  Planner on?  The planner's goal steers (asking it again only
+                if something changed and 9s have passed), and the network
+                learns from it.                     planner.drive(), learnFromPlanner()
+                Planner off? The network's forward / turn / eat / push steer.
+     4. ACT     Move, eat, pick up, push. The world updates: hunger rises,
+                fruit disappears, rain falls.
+     5. JUDGE   If a command is open, check whether it was obeyed. If a plan
+                ended, record whether it worked.
+     6. SHOW    Draw the garden, the network's lit neurons, and the event log.
+
+   And between generations: score, keep the champion, mutate the rest.
+
+
+--------------------------------------------------------------------------------
+ 18. GLOSSARY
+--------------------------------------------------------------------------------
+
+   ACTIVATION      A neuron's output value right now (-1 to +1 here).
+   BACKPROPAGATION Working out how to nudge each weight to shrink an error.
+   BEHAVIOURAL     Training a model to predict a teacher's actions.
+     CLONING
+   BIAS            A neuron's built-in leaning, added before squashing.
+   CREDIT          Deciding which past actions deserve a late reward.
+     ASSIGNMENT
+   CROSSOVER       Making a child brain by mixing two parents' weights.
+   DISTILLATION    Squeezing a big model's skill into a small one by imitation.
+   ELIGIBILITY     A fading memory of recent activity, so late rewards reach
+     TRACE         the right weights.
+   ELITISM         Keeping the best brain unchanged into the next generation.
+   ELMAN NETWORK   A network that feeds its own hidden layer back in (memory).
+   FITNESS         The score evolution selects on.
+   FORWARD PASS    One run of the network: inputs in, outputs out.
+   GAIN            A multiplier that makes a quiet input loud enough to matter.
+   GENERATION      One round of live -> score -> select -> copy.
+   HIDDEN LAYER    The neurons between input and output.
+   LEARNING RATE   How big each weight nudge is.
+   LLM             Large language model (GPT, Claude, Gemini...). The planner.
+   MUTATION        Small random changes to weights.
+   NEUROEVOLUTION  Improving networks by evolution instead of backpropagation.
+   PLANNER         The LLM layer that picks goals in Eden.
+   RECURRENT       A network that loops back on itself; has short-term memory.
+   REFLEX NET      The small network; reacts to the present moment.
+   REINFORCEMENT   Learning from reward/punishment after the fact.
+   SUPERVISED      Learning from known right answers.
+   TANH            The squash function: any number -> between -1 and +1.
+   THROTTLE        A limit on how often something can be called.
+   WEIGHT          The strength of one connection. The brain IS its weights.
+
+
+--------------------------------------------------------------------------------
+ 19. MAP OF THE CODE
+--------------------------------------------------------------------------------
+
+   web/brain.js       The neural network: think, reinforce, learn, mutate.
+   web/eden.js        The garden: world, senses (feel), commands, evolution,
+                      imitation, drawing. The big one (~3,900 lines).
+   web/planner.js     The AI planner: when to think, what to ask, steering
+                      toward the chosen goal, judging whether plans worked.
+   web/voice.js       Speech -> text -> one of 7 words, plus the raw sentence.
+   web/mindclient.js  Every call to the server: caching, throttling, pausing
+                      when nobody is watching.
+   web/lexicon.js     Measures what the 8 concept units have come to mean.
+   web/lineage.js     Children: mixing parents, growing up.
+   web/netviz.js      Drawing the network on screen.
+   server/mind.py     The server: all AI prompts and provider calls, spending
+                      caps, and serving the page.
+   server/store.py    Saves runs to a database for the dashboard.
+   tests/             One test file per claim. tests/smoke.sh runs them all.
+   docs/SPEC_SHEET_*  The original design documents.
+
+================================================================================
