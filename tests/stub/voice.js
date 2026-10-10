@@ -13,7 +13,7 @@
 // never have time to act on it.
 
 import { WORDS } from "./brain.js";
-import { ask } from "./mindclient.js";
+import { ask, noteHuman } from "./mindclient.js";
 
 export class Ears {
   constructor(onWord, onStatus) {
@@ -76,6 +76,7 @@ export class Ears {
   // signal still arrives as an input neuron with no authority, and the creature
   // still has to learn that it means anything.
   async parse(said) {
+    noteHuman();             // talking is being here, even hands-free
     // Match on substrings so "don't eat that" and "no no no" both land. A
     // strict equality check fails on almost everything a person actually says.
     let hit = null;

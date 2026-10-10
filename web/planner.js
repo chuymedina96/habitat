@@ -311,8 +311,12 @@ export class Planner {
       // something. Without it every exchange started from nothing and the
       // creature could not be asked a follow-up, held to what it had just
       // promised, or corrected — which is most of what talking to something is.
-      chat: (c.chat || []).slice(-6).map((t) => `${t.who}: ${t.text}`),
-    }, undefined, c.name);          // its own throttle lane
+      chat: this.transcript(c, said),
+    // Being spoken to gets its own throttle lane. The plan lane allows one call
+    // per nine seconds, and this plan is now the creature's spoken answer — on
+    // the shared lane, anything said shortly after a routine re-plan would sit in
+    // silence for up to nine seconds, which reads as not being heard.
+    }, undefined, said ? `${c.name}:voice` : c.name);
     this.thinking = false;
 
     // Only consume what was said once a plan actually came back, so a
@@ -325,14 +329,22 @@ export class Planner {
       // Only worth a line when it is a real failure — being throttled is the
       // system working, and logging it would drown everything else.
       if (d.quota || d.error) logEvent("error", `planner: ${this.status}`);
+      // A busy upstream is retried on the next frame, but quota and errors will
+      // not clear on their own, and you are waiting on an answer. Say so rather
+      // than leaving "…" up forever.
+      if (said && (d.quota || d.error)) this.w.unanswered?.(c, said, this.status);
       return;
     }
     // Judge the plan that is ending BEFORE it is overwritten — this is the only
     // moment both the old plan and the current world exist together.
     this.settle(c);
 
-    this.lastSig = sig;
-    this.heardSince = null;
+    // Something said WHILE this call was in flight has not been answered — this
+    // plan was made without it. Clearing it here silently dropped the second of
+    // two quick sentences; leaving the signature stale makes it think again.
+    const newer = this.heardSince !== said;
+    this.lastSig = newer ? "" : sig;
+    if (!newer) this.heardSince = null;
     c.pendingFirsts = [];           // consumed; they only happen once
 
     this.inbox = [];                // answered; do not keep re-reading it
@@ -372,7 +384,23 @@ export class Planner {
       logEvent("error", `planner invented a goal: "${this.plan.invented}"`,
                "fell back to explore");
     }
+    // This plan answers something you said, so its line IS the reply. The
+    // garden voices it; the planner has no opinion about speakers or panels.
+    if (said) this.w.answered?.(c, this.plan, said);
     return this.plan;
+  }
+
+  /**
+   * The conversation so far, for the prompt. What was just said arrives as
+   * `said`, and the garden has usually already written it into the transcript
+   * too — sending both would show the planner the same sentence twice, once as
+   * history and once as the thing to answer.
+   */
+  transcript(c, said) {
+    const turns = (c.chat || []).slice(-7);
+    const last = turns[turns.length - 1];
+    if (said && last && last.who === "you" && last.text === said) turns.pop();
+    return turns.slice(-6).map((t) => `${t.who}: ${t.text}`);
   }
 
   // ── acting on the plan ─────────────────────────────────────────────

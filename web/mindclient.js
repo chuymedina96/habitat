@@ -96,6 +96,14 @@ if (typeof document !== "undefined" && document.addEventListener) {
   });
 }
 
+/**
+ * Someone is here without touching anything. Speaking into the mic fires none
+ * of the input events above, so a person talking hands-free was marked idle
+ * after five minutes — and then the plan that answers them was skipped as
+ * unattended, while they stood there talking to it.
+ */
+export function noteHuman() { lastSeen = Date.now(); }
+
 /** True when this call should be skipped because nobody is there for it. */
 function unattended(kind) {
   if (!SELF_DRIVEN.has(kind)) return false;

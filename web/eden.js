@@ -2325,6 +2325,24 @@ const world = {
     && f.position.distanceTo(c.group.position) < 16),
   waterNear: (c) => pools.some((p) =>
     p.position.distanceTo(c.group.position) < 18),
+  // A plan made in answer to your voice. Its line is the reply: the same mind
+  // that chose what to do is the one telling you, so what you hear cannot
+  // contradict what you then watch it do.
+  answered: (c, plan, said) => {
+    const line = (plan.say || plan.why || "").trim();
+    if (!line) return;
+    remember(c, c.name, line);
+    reply = line;
+    replyAt = performance.now();
+    replyBusy = false;
+    logEvent("voice", `${c.name} answers "${said}"`, `${plan.goal}: ${line}`);
+    if (!muted) sayOutLoud(line, c);
+  },
+  unanswered: (c, said, why) => {
+    reply = why;
+    replyAt = performance.now();
+    replyBusy = false;
+  },
 };
 
 // One planner per creature.
@@ -3025,8 +3043,28 @@ const ears = new Ears((word, said) => {
   logEvent("voice", `you said "${said}"`,
            word ? `reflex net hears "${word}"` : "no signal the reflex net knows");
   // Whoever you are looking at is who you are talking to.
-  if (plannerOn) plannerFor(crew[focus])?.heard(said);
-  converse(said, crew[focus], word);
+  const c = crew[focus];
+  if (plannerOn) plannerFor(c)?.heard(said);
+  // One mind answers, and it is the one that decides.
+  //
+  // This used to ALSO send every sentence to `converse`, which voices the reflex
+  // net — and the reflex net has no language, so anything outside its seven
+  // words came back as "a sound I cannot decode". Meanwhile the planner had
+  // understood the sentence perfectly and was already acting on it. You heard
+  // confusion from a creature that was doing what you asked, and the planner's
+  // own reply was only ever printed in a side panel. Now, while a creature is
+  // planned, its plan's line is what you hear (see world.answered). The reflex
+  // voice still answers when nothing that understands language is listening —
+  // then "I heard a sound" is the true answer.
+  if (isPlanned(c) && c.alive) {
+    replySeq++;                      // any reflex reply still in flight is stale
+    remember(c, "you", said);
+    reply = "…";
+    replyBusy = true;
+    replyAt = performance.now();
+  } else {
+    converse(said, c, word);
+  }
 }, (status) => { micStatus = status; micStatusAt = performance.now(); });
 
 let micStatus = "", micStatusAt = 0;

@@ -42,6 +42,12 @@ node "$HERE/panels_test.mjs" || exit 1
 # makes it an experiment rather than decoration.
 node "$HERE/outcome_test.mjs" || exit 1
 
+# ── who answers when you speak ──────────────────────────────────────────────
+# The reflex voice said "a sound I cannot decode" while the planner, which had
+# understood, quietly did what was asked. The reply you hear must come from the
+# mind that decides — and a routine re-plan must NOT speak as a reply.
+node "$HERE/voice_reply_test.mjs" || exit 1
+
 # ── tilt steering ───────────────────────────────────────────────────────────
 # Trigonometry against a sensor no laptop has. Every way of getting it wrong
 # produces a phone that steers badly rather than a page that looks broken, so it
