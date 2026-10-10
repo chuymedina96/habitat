@@ -3766,7 +3766,7 @@ function updateHud(c, fwd, turn, eat) {
       note.textContent = loudest > 0.02
         ? `arriving now — ${(loudest * 100).toFixed(0)}% strength, fading over ~2s`
         : (ears.lastMiss
-            ? `"${ears.lastMiss}" reached no channel — it heard a sound it cannot decode`
+            ? `"${ears.lastMiss}" reached none of the 7 channels · ${whoHeard(crew[focus])}`
             : "silent — say come, stop, eat, follow, no, good or don't");
       note.style.color = loudest > 0.02 ? "#e8c86a" : "#5f7266";
     }
