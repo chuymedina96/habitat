@@ -1402,6 +1402,46 @@ if __name__ == "__main__":
         # In a thread: a provider that takes ten seconds to answer must not delay
         # binding the port, because a platform reads a slow bind as a failed boot.
         threading.Thread(target=check_models, daemon=True).start()
+    # Keep the free Render instance awake for a few days so someone can try Eden
+    # without a 30-60s cold start. Render sleeps a service after 15 minutes with no
+    # traffic; a request to our own public URL counts as traffic. It loads the static
+    # home page only (no model calls, no tokens) and stops by itself at
+    # KEEP_AWAKE_UNTIL. To end it early or extend it, set that env var (ISO time).
+    # Daytime only (KEEP_AWAKE_HOURS, Chicago time) so it doesn't burn free-plan
+    # hours overnight; outside the window the service sleeps as usual.
+    _awake_until = os.environ.get("KEEP_AWAKE_UNTIL", "2026-10-27T18:00:00+00:00")
+    _awake_hours = os.environ.get("KEEP_AWAKE_HOURS", "8-22")
+    _public = (os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+    if _public and _awake_until:
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+
+        def _keep_awake():
+            try:
+                until = datetime.fromisoformat(_awake_until)
+                start_h, end_h = (int(x) for x in _awake_hours.split("-"))
+            except ValueError:
+                print(f"  keep-awake off: bad KEEP_AWAKE_UNTIL/HOURS "
+                      f"{_awake_until!r} {_awake_hours!r}", flush=True)
+                return
+            try:
+                chicago = ZoneInfo("America/Chicago")
+            except Exception:   # no tz database on the box: close enough for a window
+                from datetime import timedelta
+                chicago = timezone(timedelta(hours=-5))
+            time.sleep(60)   # let the server bind first
+            while datetime.now(timezone.utc) < until:
+                if start_h <= datetime.now(chicago).hour < end_h:
+                    try:
+                        urllib.request.urlopen(_public + "/", timeout=30).read()
+                    except Exception as e:
+                        print(f"  keep-awake ping failed: {e}", flush=True)
+                time.sleep(600)   # 10 minutes, under Render's 15-minute idle cutoff
+            print("  keep-awake ended", flush=True)
+
+        print(f"  awake     pinging itself {_awake_hours}h Chicago time "
+              f"until {_awake_until}", flush=True)
+        threading.Thread(target=_keep_awake, daemon=True).start()
     ThreadingHTTPServer.allow_reuse_address = True
     handler = functools.partial(Handler, directory=WEB)
     ThreadingHTTPServer((HOST, PORT), handler).serve_forever()
