@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Eden — one server. The API key stays server-side; see server/mind.py.
+# Habitat — one server. The API key stays server-side; see server/mind.py.
 #
 #   ./run.sh                          Gemini (default, free tier)
 #   MIND_BASE_URL=https://api.openai.com/v1 MIND_API_KEY=sk-... ./run.sh

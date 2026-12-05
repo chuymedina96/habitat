@@ -1,4 +1,4 @@
-# Eden — thoughts, a commandment, and a voice
+# Habitat — thoughts, a commandment, and a voice
 
 **One line:** make the creatures' inner state readable as language, give them a
 rule they can break, and let you speak to them.
@@ -114,14 +114,12 @@ rule, it is a fact about the map.
 
 So the honest experiment is: *when hunger is high enough, does the penalty still
 hold?* Every creature has a breaking point and it is measurable. That number —
-"Adam broke at hunger 0.83" — is the most interesting output this project can
+"Atlas broke at hunger 0.83" — is the most interesting output this project can
 produce.
 
 ### 2.4 What this is not
-It is **not** a claim about the biblical story, and nothing in the UI should
-imply the simulation says anything about free will, sin, or morality. It is a
-tempting reward with a delayed penalty, which is a well-studied thing in
-reinforcement learning, wearing a name people already know.
+It is not a claim about free will or morality. It is a tempting reward with a
+delayed penalty, a well-studied setup in reinforcement learning.
 
 ---
 
@@ -197,6 +195,6 @@ panel and its own label, or it isn't in the build.
    both?** These produce different creatures and it is worth running all three.
 3. **Whose voice?** Anyone speaking, or a designated "voice of the garden"? The
    second is more thematic and simpler to build.
-4. **Do Adam and Eve hear each other?** If a creature can emit a concept unit as
+4. **Do Atlas and Nova hear each other?** If a creature can emit a concept unit as
    sound, and another can hear it, that is communication evolving from scratch —
    easily the most ambitious idea in this document and the best demo in it.

@@ -7,7 +7,7 @@
 //
 // So: assert the mechanics, not the syntax.
 import { readFileSync } from "fs";
-const src = readFileSync("/Users/chuy/Desktop/projects/eden/web/eden.js", "utf8");
+const src = readFileSync(new URL("../web/habitat.js", import.meta.url), "utf8");
 
 const checks = [
   ["age advances",           /this\.age \+= dt/],

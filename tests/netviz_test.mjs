@@ -2,8 +2,8 @@
 //
 // Two failure modes to rule out: nothing survives the contribution threshold
 // (an empty diagram), or everything does (an unreadable web of 800 lines).
-import { Brain, WORDS } from "/Users/chuy/Desktop/projects/eden/web/brain.js";
-import { NetViz } from "/Users/chuy/Desktop/projects/eden/web/netviz.js";
+import { Brain, WORDS } from "../web/brain.js";
+import { NetViz } from "../web/netviz.js";
 
 const N_VISION = 32 * 24, N_NEEDS = 3, N_CONCEPTS = 8, N_HIDDEN = 32;
 const N_SENSES = N_VISION + N_NEEDS + WORDS.length + N_CONCEPTS;

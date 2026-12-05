@@ -160,7 +160,7 @@ export class Recorder {
       (m.n > 1 ? ` (x${m.n})` : "") + (m.detail ? ` — ${m.detail}` : ""));
     const onset = this.learningOnset();
     return [
-      `# eden run, started ${new Date(this.startedAt).toISOString()}`,
+      `# habitat run, started ${new Date(this.startedAt).toISOString()}`,
       `# ${this.gens.length} generations recorded`,
       onset
         ? `# imitation rose and stayed risen from generation ${onset.at} ` +

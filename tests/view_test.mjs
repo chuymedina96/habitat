@@ -19,11 +19,11 @@ import { dirname, join } from "node:path";
 import vm from "node:vm";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SRC = join(HERE, "..", "web", "eden.js");
+const SRC = join(HERE, "..", "web", "habitat.js");
 
 const BW = 24, BH = 18;
 
-// Straight out of eden.js material definitions.
+// Straight out of habitat.js material definitions.
 const COLOR = {
   grass:       [0x5c, 0x8a, 0x48],
   grass2:      [0x6f, 0x9c, 0x50],
@@ -39,7 +39,7 @@ const COLOR = {
 const rg = ([r, g]) => r / 255 - g / 255;
 const by = ([r, g, b]) => b / 255 - (r / 255 + g / 255) * 0.5;
 
-/** Pull the pure functions out of eden.js without running the game. */
+/** Pull the pure functions out of habitat.js without running the game. */
 function loadViewCode() {
   const src = readFileSync(SRC, "utf8");
   const from = src.indexOf("function median(arr) {");

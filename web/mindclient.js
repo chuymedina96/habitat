@@ -1,6 +1,6 @@
 // One way to talk to the mind server.
 //
-// There were three: converse() and narrate() in eden.js and interpret() in
+// There were three: converse() and narrate() in habitat.js and interpret() in
 // voice.js, each with its own fetch, its own error handling and its own idea of
 // what "busy" meant. That is why a spent quota surfaced as a shrug in one path
 // and a blank reply in another — three places to get it right, and it was only

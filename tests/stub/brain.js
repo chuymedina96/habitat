@@ -6,7 +6,7 @@
 // move the activations, and that needs a brain running now, not after a
 // transport layer.
 //
-// So this is a faithful port of eden/brain.py: same shape, same tanh, same
+// So this is a faithful port of habitat/brain.py: same shape, same tanh, same
 // mutation. When M3 lands, Python takes over and this becomes the offline
 // fallback.
 

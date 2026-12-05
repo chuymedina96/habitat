@@ -1,4 +1,4 @@
-import { ProbeSet } from "/Users/chuy/Desktop/projects/eden/web/probes.js";
+import { ProbeSet } from "../web/probes.js";
 
 const N = 32;
 const set = new ProbeSet(N);

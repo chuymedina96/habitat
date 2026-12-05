@@ -41,7 +41,7 @@ if URL.startswith("postgres://"):
     URL = "postgresql://" + URL[len("postgres://"):]
 
 SQLITE_PATH = os.environ.get("EDEN_DB", os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "eden.db"))
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "habitat.db"))
 
 # One row per generation per run, and a public URL can hold several runs at once,
 # so an upper bound stops a stuck client filling the disk.

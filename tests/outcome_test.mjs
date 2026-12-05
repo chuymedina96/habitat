@@ -28,7 +28,7 @@ const world = {
   _pile: 0, _stones: 0, _otherDist: 10,
 };
 const creature = (over = {}) => ({
-  name: "Adam", hunger: 0.4, thirst: 0.3, warmth: 1, eaten: 0,
+  name: "Atlas", hunger: 0.4, thirst: 0.3, warmth: 1, eaten: 0,
   carrying: false, sheltered: false, seen: new Set(), ...over,
 });
 

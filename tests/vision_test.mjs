@@ -17,7 +17,7 @@ const PALETTE = {
   rock:         [124, 117, 104],
 };
 
-// The two channels eden.js actually feeds the brain.
+// The two channels habitat.js actually feeds the brain.
 const redGreen  = ([r, g]) => (r - g) / 255;
 const blueYellow = ([r, g, b]) => (b / 255) - ((r / 255) + (g / 255)) * 0.5;
 
@@ -33,7 +33,7 @@ const mustSee = [
   ["redFruit",    "grass",      "food against the ground"],
   ["water",       "grass",      "water against the ground"],
   ["goldenFruit", "grass",      "the Tree against the ground"],
-  ["goldenFruit", "redFruit",   "the forbidden fruit from ordinary fruit"],
+  ["goldenFruit", "redFruit",   "the off-limits fruit from ordinary fruit"],
   ["water",       "treeLeaves", "water from foliage"],
 ];
 

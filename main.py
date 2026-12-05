@@ -1,4 +1,4 @@
-"""Eden — a garden you can watch, or step into.
+"""Habitat — a garden you can watch, or step into.
 
     python main.py                 play
     python main.py --train 40      evolve 40 generations headless, then play
@@ -21,9 +21,9 @@ import sys
 import numpy as np
 import pygame
 
-from eden.agent import Creature
-from eden.render import PANEL_H, bake_ground, bake_static_things, draw_panel, draw_scene
-from eden.world import World
+from habitat.agent import Creature
+from habitat.render import PANEL_H, bake_ground, bake_static_things, draw_panel, draw_scene
+from habitat.world import World
 
 W, H = 1100, 620            # garden
 SCREEN_H = H + PANEL_H
@@ -31,14 +31,14 @@ SCREEN_H = H + PANEL_H
 
 def new_generation(seed, brains=None):
     world = World(W, H, n_food=30, n_water=7, seed=seed)
-    adam = Creature("Adam", W * 0.28, H * 0.5, world,
+    atlas = Creature("Atlas", W * 0.28, H * 0.5, world,
                     brain=brains[0] if brains else None, colour=(232, 198, 128))
-    eve = Creature("Eve", W * 0.72, H * 0.5, world,
+    nova = Creature("Nova", W * 0.72, H * 0.5, world,
                    brain=brains[1] if brains else None, colour=(198, 156, 216))
-    adam.heading, eve.heading = 0.0, np.pi
-    world.add_creature(adam)
-    world.add_creature(eve)
-    return world, [adam, eve]
+    atlas.heading, nova.heading = 0.0, np.pi
+    world.add_creature(atlas)
+    world.add_creature(nova)
+    return world, [atlas, nova]
 
 
 def evolve(generations, ticks=2200, seed=0, verbose=True):
@@ -91,7 +91,7 @@ async def main():
 
     pygame.init()
     screen = pygame.display.set_mode((W, SCREEN_H))
-    pygame.display.set_caption("Eden")
+    pygame.display.set_caption("Habitat")
     clock = pygame.time.Clock()
     fonts = (pygame.font.SysFont("Helvetica", 20, bold=True),
              pygame.font.SysFont("Helvetica", 14),
@@ -104,7 +104,7 @@ async def main():
     world, creatures = new_generation(args.seed, brains)
 
     # Baked once per generation, not per frame. This is the whole performance
-    # story — see eden/render.py.
+    # story — see habitat/render.py.
     ground = bake_static_things(bake_ground(W, H, args.seed + gen), world)
 
     focus, driving, paused, fast, rays = 0, False, False, False, True

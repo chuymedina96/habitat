@@ -333,9 +333,8 @@ for (let i = 0; i < 46; i++) {
 const TREE = makeTree(0, 0, 1.9, true);      // the Tree
 
 // ── rivers + water ───────────────────────────────────────────────────────
-// Genesis 2:10 — "a river went out of Eden to water the garden, and from thence
-// it was parted, and became into four heads." So: one source at the Tree, four
-// rivers running out from it.
+// One spring at the Tree, four rivers running out from it, so water is spread
+// across the map but every river leads back to the centre.
 //
 // Built as TubeGeometry along a curve rather than as a strip of quads. A tube
 // follows the terrain relief and catches the light along its length, which is
@@ -352,7 +351,7 @@ function makeRiver(angle) {
   const pts = [];
   for (let t = 0; t <= 1.0001; t += 0.1) {
     // A wander perpendicular to the run, so no river is a straight line —
-    // straight water reads as a canal, and Eden is not plumbing.
+    // straight water reads as a canal, and Habitat is not plumbing.
     const r = 5 + t * 40;
     const wob = Math.sin(t * 7 + angle * 3) * (2.2 + t * 3);
     const a = angle + wob * 0.02;
@@ -389,7 +388,7 @@ pools.push({ position: new THREE.Vector3(0, 0, 0) });
 buildWaterfall();
 buildAnimals();
 
-// Eden — the garden in 3D.
+// Habitat — the garden in 3D.
 //
 // M1 + M2 of docs/SPEC_SHEET_3D.md: the world, characters with bodies, and
 // first/third person cameras. Brains still to come over the WebSocket.
@@ -423,8 +422,8 @@ const N_VISION = 24 * 18 * 2;   // two colour-opponent channels
 // object could not solve.
 const N_NEEDS = 4;
 // The other creature's concept units arrive as senses. THIS is the ambitious
-// bit (SPEC_SHEET_MIND open question 4): if Adam's unit 5 fires near water and
-// Eve evolves to move when she hears unit 5, that is a signal with a shared
+// bit (SPEC_SHEET_MIND open question 4): if Atlas's unit 5 fires near water and
+// Nova evolves to move when she hears unit 5, that is a signal with a shared
 // meaning — communication emerging from scratch, with nobody having defined a
 // word.
 // Declared BEFORE N_SENSES, which uses it. `const` is not hoisted the way `var`
@@ -846,11 +845,11 @@ class Creature {
   }
 }
 
-const adam = new Creature("Adam", -6, 6, 0xc9915f, 0x6f5638, 0x1f1810);
-const eve  = new Creature("Eve",   6, -5, 0xd9a679, 0x6d4f72, 0x3a2418);
+const atlas = new Creature("Atlas", -6, 6, 0xc9915f, 0x6f5638, 0x1f1810);
+const nova  = new Creature("Nova",   6, -5, 0xd9a679, 0x6d4f72, 0x3a2418);
 // Mutable, and mutated in place rather than reassigned — everything else holds a
 // reference to this array, so push and splice are the only safe ways to change it.
-const crew = [adam, eve];
+const crew = [atlas, nova];
 
 // ── population ────────────────────────────────────────────────────────────
 //
@@ -884,7 +883,7 @@ function readInherit() {
 const INHERIT = readInherit();
 // driving defaults to FALSE now.
 //
-// It defaulted to true, which meant you were always holding Adam — so only Eve
+// It defaulted to true, which meant you were always holding Atlas — so only Nova
 // was ever planned, and the one cooperative act in this world needs two. The
 // default should be the thing worth watching (both of them living), with taking
 // control an explicit choice. E still grabs the wheel.
@@ -1127,8 +1126,8 @@ let reply = "", replyBusy = false, replyAt = 0;
 // vending machine.
 //
 // The transcript lives on the CREATURE rather than in a module global, for two
-// reasons. Each one is a separate correspondent — what you told Adam is not
-// something Eve heard — and it has to survive the planner being switched off,
+// reasons. Each one is a separate correspondent — what you told Atlas is not
+// something Nova heard — and it has to survive the planner being switched off,
 // which a planner-owned transcript would not.
 //
 // Six turns, bounded. Long enough for a follow-up and a correction, short enough
@@ -1191,7 +1190,7 @@ function litCount(c) {
 //
 // sayOutLoud used to open with speechSynthesis.cancel(), which does not mean
 // "clear the queue" — it stops whatever is being spoken THIS INSTANT. So when
-// Eve's line arrived while Adam was still mid-sentence, Adam was cut off. Two
+// Nova's line arrived while Atlas was still mid-sentence, Atlas was cut off. Two
 // creatures having a conversation, each truncating the other, and the faster the
 // exchange the less of it was ever audible. speakInTurn already knew about this
 // and worked around it for the dialogue panel; the talk loop did not.
@@ -1220,7 +1219,7 @@ function drainSpeech() {
   const { text, name } = speechQ.shift();
   speaking_ = true;
   const u = new SpeechSynthesisUtterance(text);
-  u.pitch = name === "Eve" ? 1.3 : 0.85;
+  u.pitch = name === "Nova" ? 1.3 : 0.85;
   u.rate = 0.98;
   const done = () => {
     speaking_ = false;
@@ -1428,7 +1427,7 @@ function speakThought(c) {
   lastSpoken = c.thought; lastSpokeAt = now;
   const u = new SpeechSynthesisUtterance(c.thought.replace(/ · /g, ", "));
   // Different pitch per creature so you can tell who is talking without looking.
-  u.pitch = c.name === "Eve" ? 1.35 : 0.8;
+  u.pitch = c.name === "Nova" ? 1.35 : 0.8;
   u.rate = 1.05;
   u.volume = 0.85;
   window.speechSynthesis.speak(u);
@@ -1519,7 +1518,7 @@ async function exchange() {
     + ` · ${dist.toFixed(0)}m apart, heard ${heardByB.toFixed(2)}/${heardByA.toFixed(2)}`;
 
   // Turn-taking. sayOutLoud cancels whatever is speaking, so firing both lines
-  // at once meant the second one talked over the first and only Eve was ever
+  // at once meant the second one talked over the first and only Nova was ever
   // heard. The reply waits for the question to finish, with a beat between.
   if (!muted) speakInTurn(dialogue, a, b);
 }
@@ -1534,7 +1533,7 @@ function speakInTurn(lines, a, b) {
     const line = lines[i++];
     const who = line.startsWith(b.name) ? b : a;
     const u = new SpeechSynthesisUtterance(line.replace(/^\w+:\s*/, ""));
-    u.pitch = who.name === "Eve" ? 1.35 : 0.8;
+    u.pitch = who.name === "Nova" ? 1.35 : 0.8;
     u.rate = 0.95;                      // unhurried; these are not announcers
     // A beat before the answer. Without it the reply treads on the question.
     u.onend = () => setTimeout(next, 700);
@@ -1800,7 +1799,7 @@ const roofPanels = [];
 //   branches   light. One creature carries one, anywhere, alone.
 //   stones     heavy. Immovable except by two pushing together.
 //
-// A planner that can weigh "I can do this alone" against "this needs Eve" is
+// A planner that can weigh "I can do this alone" against "this needs Nova" is
 // doing something a single-verb world never asked of it.
 const BRANCH_COUNT = 8;
 const CARRY_RANGE = 2.6;
@@ -2148,13 +2147,13 @@ function updateWeather(dt) {
 }
 
 // ── the two minds ────────────────────────────────────────────────────────
-// Adam is driven by the planner (GPT decides the goal, the body executes).
-// Eve stays pure reflex network. Same world, same senses, side by side — which
+// Atlas is driven by the planner (GPT decides the goal, the body executes).
+// Nova stays pure reflex network. Same world, same senses, side by side — which
 // makes the difference between deliberation and reflex something you can watch
 // rather than something you have to be told.
 //
 // P swaps which one is planned for; O turns the planner off entirely and hands
-// Adam back to his own network.
+// Atlas back to his own network.
 const world = {
   other: (c) => nearestOther(c),
   dist: (c, p) => c.group.position.distanceTo(p),
@@ -2405,7 +2404,7 @@ const agreeLog = [];              // bounded; rolling agreement, BOTH creatures
 
 // Agreement per creature, not pooled.
 //
-// One shared array meant Adam's imitation and Eve's were averaged into a single
+// One shared array meant Atlas's imitation and Nova's were averaged into a single
 // number, so there was no way to tell which network was learning better — and
 // therefore nothing to select on. Under a planner that is the ONLY thing worth
 // selecting on, so it has to be per brain. A running sum rather than a list: the
@@ -2505,7 +2504,7 @@ function checkFirsts(c) {
 // the next turn, they alternate, and each line goes into the other's planner
 // inbox — so what is said actually changes what gets done, rather than being
 // narration laid over decisions taken separately.
-const conversation = [];          // ["Adam: ...", "Eve: ..."] — bounded
+const conversation = [];          // ["Atlas: ...", "Nova: ..."] — bounded
 let talkTurn = 0;                 // whose turn it is
 let talking = false;
 

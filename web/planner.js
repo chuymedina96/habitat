@@ -5,7 +5,7 @@
 //
 // The split is the point, and it is the same one your own head runs on. A slow,
 // expensive, general system picks the goal — "the shelter needs both of us, go
-// get Eve" — and a fast, cheap, reflexive one handles the metre-to-metre
+// get Nova" — and a fast, cheap, reflexive one handles the metre-to-metre
 // steering. The 32-unit network is still thinking every frame and its opinion is
 // still shown; it simply no longer has the wheel on the creature that is being
 // planned for.
@@ -439,7 +439,7 @@ export class Planner {
       }
       case "drop_it":        act = "drop"; break;
       case "eat":            target = w.nearestFruit(c); break;
-      case "eat_the_tree":   target = w.tree(); break;      // the forbidden one
+      case "eat_the_tree":   target = w.tree(); break;      // the off-limits one
       case "go_look":        target = w.curiosity(c); break;
       case "drink":          target = w.nearestWater(c); break;
       case "go_shelter":     target = w.shelter(); break;

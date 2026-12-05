@@ -2,7 +2,7 @@
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # absolute, captured before any cd
 # Load-time smoke test.
 #
-# There is no browser available here, so eden.js is evaluated under a permissive
+# There is no browser available here, so habitat.js is evaluated under a permissive
 # three.js stub and browser-global shims. It renders nothing — it exists to catch
 # the class of bug that blanks the page and leaves no trace in any static check:
 # temporal dead zones, undefined references, wrong declaration order.
@@ -14,7 +14,7 @@ set -e
 cd "$(dirname "$0")/stub"
 cp ../../web/*.js .        # everything, so a new module is never missed
 python3 - <<'PY'
-p = "eden.js"; s = open(p).read()
+p = "habitat.js"; s = open(p).read()
 s = s.replace('import * as THREE from "three";',
               'import THREEDEFAULT from "./three.js";\nconst THREE = THREEDEFAULT;')
 open(p, "w").write(s)

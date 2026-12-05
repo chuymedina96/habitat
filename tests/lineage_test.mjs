@@ -112,7 +112,7 @@ ok("a starved child never becomes an adult", maturity(1e6, 0) < ADULT);
 
 console.log("\n  WHO NEEDS FEEDING\n");
 {
-  const child = { alive: true, parents: ["Adam", "Eve"], age: 10, nourish: 0 };
+  const child = { alive: true, parents: ["Atlas", "Nova"], age: 10, nourish: 0 };
   ok("an unfed child needs feeding", needsFeeding(child) === true);
   ok("a fed and grown one does not",
      needsFeeding({ ...child, age: 60, nourish: FED }) === false);
@@ -165,31 +165,31 @@ console.log("\n  WHO MAY BREED, AND WHY NOT\n");
 console.log("\n  NAMES AND LINEAGE\n");
 {
   resetNames();
-  ok("the first child is Cain", nameChild([]) === "Cain");
-  ok("names are not reused", nameChild(["Cain"]) === "Abel");
+  ok("the first child is Orion", nameChild([]) === "Orion");
+  ok("names are not reused", nameChild(["Orion"]) === "Lyra");
   ok("and the list is worked through in order",
-     nameChild(["Cain", "Abel", "Seth"]) === "Enosh");
+     nameChild(["Orion", "Lyra", "Vega"]) === "Rigel");
   // Past the list it must still produce something, and something that does not
   // read as a bug.
-  const allTaken = ["Cain", "Abel", "Seth", "Enosh", "Kenan", "Enoch", "Irad",
-                    "Lamech", "Jabal", "Jubal", "Naamah", "Tubal", "Adah",
-                    "Zillah", "Noah", "Shem"];
+  const allTaken = ["Orion", "Lyra", "Vega", "Rigel", "Altair", "Mira", "Sirius",
+                    "Deneb", "Castor", "Electra", "Polaris", "Maia", "Antares",
+                    "Carina", "Draco", "Talitha"];
   const extra = nameChild(allTaken);
   ok("past the list a name is still produced", typeof extra === "string" && extra.length > 0);
   ok("and it is not one already taken", !allTaken.includes(extra));
 }
 {
-  const child = { id: 3, name: "Cain", parents: ["Adam", "Eve"], bornGen: 4,
+  const child = { id: 3, name: "Orion", parents: ["Atlas", "Nova"], bornGen: 4,
                   bornAt: 600, inherited: "learned" };
   const L = lineageOf(child);
-  ok("lineage keeps both parents", L.parentA === "Adam" && L.parentB === "Eve");
+  ok("lineage keeps both parents", L.parentA === "Atlas" && L.parentB === "Nova");
   ok("and the generation it was born in", L.bornGen === 4);
   ok("and which inheritance mode made it", L.inherited === "learned");
   ok("a founder is described as having no parents",
-     lineageOf({ id: 1, name: "Adam" }).parentA === null);
-  ok("and reads as one", describeLineage({ name: "Adam" }).includes("simply here"));
+     lineageOf({ id: 1, name: "Atlas" }).parentA === null);
+  ok("and reads as one", describeLineage({ name: "Atlas" }).includes("simply here"));
   ok("a child reads with its parents",
-     describeLineage(child) === "Cain, of Adam and Eve");
+     describeLineage(child) === "Orion, of Atlas and Nova");
 }
 
 console.log(`\n  ${pass} passed, ${fail} failed\n`);

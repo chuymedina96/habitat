@@ -19,12 +19,10 @@
 // them. Which is better here is not obvious and is not for me to decide by writing
 // a comment about it.
 
-// Named in order, then generated. The first several are the ones the story would
-// have used, which is the whole reason the Eden framing is worth anything: it
-// carries a structure people already recognise.
+// Named in order (star names), then generated.
 const NAMES = [
-  "Cain", "Abel", "Seth", "Enosh", "Kenan", "Enoch", "Irad", "Lamech",
-  "Jabal", "Jubal", "Naamah", "Tubal", "Adah", "Zillah", "Noah", "Shem",
+  "Orion", "Lyra", "Vega", "Rigel", "Altair", "Mira", "Sirius", "Deneb",
+  "Castor", "Electra", "Polaris", "Maia", "Antares", "Carina", "Draco", "Talitha",
 ];
 
 let coined = 0;
@@ -158,7 +156,7 @@ export function lineageOf(c) {
   };
 }
 
-/** "Cain, of Adam and Eve" — for the log and the panel. */
+/** "Orion, of Atlas and Nova" — for the log and the panel. */
 export function describeLineage(c) {
   if (!c.parents) return `${c.name}, who was simply here`;
   return `${c.name}, of ${c.parents[0]} and ${c.parents[1]}`;

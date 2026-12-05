@@ -4,7 +4,7 @@
 // that the Tree is simply the best food produces no rule. The interesting zone
 // is where breaking it is correct ONLY when the alternative is dying.
 
-const PENALTY   = 160;   // keep in sync with TREE_PENALTY in web/eden.js
+const PENALTY   = 160;   // keep in sync with TREE_PENALTY in web/habitat.js
 const PER_SEC   = 2;      // age * 2
 const PER_MEAL  = 25;     // eaten / drunk * 25
 const HUNGER_RATE = 0.008;   // per second

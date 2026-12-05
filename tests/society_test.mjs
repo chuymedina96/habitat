@@ -17,9 +17,9 @@ import { dirname, join } from "node:path";
 import vm from "node:vm";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SRC = join(HERE, "..", "web", "eden.js");
+const SRC = join(HERE, "..", "web", "habitat.js");
 
-/* ── pull the economics out of eden.js without booting the game ────── */
+/* ── pull the economics out of habitat.js without booting the game ────── */
 function load() {
   const src = readFileSync(SRC, "utf8");
   const from = src.indexOf("const SIGNAL_MEMORY_MS");
@@ -82,7 +82,7 @@ function creature(name, over = {}) {
 
 function fresh() {
   const ctx = load();
-  const a = creature("Adam"), b = creature("Eve");
+  const a = creature("Atlas"), b = creature("Nova");
   ctx.crew.length = 0;
   ctx.crew.push(a, b);
   ctx.__api.helpLog.length = 0;
@@ -104,10 +104,10 @@ const ok = (c, w) => { if (!c) throw new Error(w || "expected truthy"); };
 /* ── signalling earns, but only when it is a message ───────────────── */
 test("a useful signal followed by a meal pays the signaller", () => {
   const s = fresh();
-  s.noteSignal(s.a, 0.8, true, false, 0.5);    // Adam sees food, Eve can hear
+  s.noteSignal(s.a, 0.8, true, false, 0.5);    // Atlas sees food, Nova can hear
   s.tick(1000);
-  s.creditSignaller(s.b, "food");              // Eve eats
-  eq(s.a.helped, 1, "Adam's credit");
+  s.creditSignaller(s.b, "food");              // Nova eats
+  eq(s.a.helped, 1, "Atlas's credit");
 });
 
 test("BABBLE EARNS NOTHING — signalling while seeing no food", () => {
@@ -124,11 +124,11 @@ test("babble must not overwrite a signal that was actually useful", () => {
   // one stops a useless signal from CLOBBERING a good one that has not been
   // cashed in yet.
   const s = fresh();
-  s.noteSignal(s.a, 0.8, true, false, 0.5);    // Adam spots food and says so
+  s.noteSignal(s.a, 0.8, true, false, 0.5);    // Atlas spots food and says so
   s.tick(500);
   s.noteSignal(s.a, 0.9, false, false, 0.5);   // then babbles at nothing
   s.tick(500);
-  s.creditSignaller(s.b, "food");              // Eve eats what he pointed out
+  s.creditSignaller(s.b, "food");              // Nova eats what he pointed out
   eq(s.a.helped, 1, "the earlier real signal must survive the babble");
 });
 
@@ -160,7 +160,7 @@ test("food signals do not pay for water, or the reverse", () => {
   const s = fresh();
   s.noteSignal(s.a, 0.8, true, false, 0.5);    // saw food only
   s.tick(500);
-  s.creditSignaller(s.b, "water");             // Eve drank
+  s.creditSignaller(s.b, "water");             // Nova drank
   eq(s.a.helped, 0, "wrong resource must not pay");
 });
 
@@ -178,7 +178,7 @@ test("a creature cannot pay itself", () => {
   const s = fresh();
   s.noteSignal(s.a, 0.8, true, false, 0.5);
   s.tick(200);
-  s.creditSignaller(s.a, "food");              // Adam eats his own tip-off
+  s.creditSignaller(s.a, "food");              // Atlas eats his own tip-off
   eq(s.a.helped, 0, "self-credit must not happen");
 });
 

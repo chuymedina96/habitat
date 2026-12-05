@@ -1,4 +1,4 @@
-import { Lexicon, CONCEPTS } from "/Users/chuy/Desktop/projects/eden/web/lexicon.js";
+import { Lexicon, CONCEPTS } from "../web/lexicon.js";
 
 // Three units with known behaviour, to check the discovery works both ways:
 //   u0 fires WITH water        → should be found, positive
@@ -37,7 +37,7 @@ console.log("  noise correctly unlabelled :", !read[2].settled ? "YES" : "NO —
   const { fileURLToPath } = await import("node:url");
   const { dirname, join } = await import("node:path");
   const here = dirname(fileURLToPath(import.meta.url));
-  const src = readFileSync(join(here, "..", "web", "eden.js"), "utf8");
+  const src = readFileSync(join(here, "..", "web", "habitat.js"), "utf8");
   const body = src.slice(src.indexOf("function conceptFacts"));
   const fn = body.slice(0, body.indexOf("\n}") + 2);
   const inner = fn.slice(fn.indexOf("return [") + 8, fn.lastIndexOf("]"));

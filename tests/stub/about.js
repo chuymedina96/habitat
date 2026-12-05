@@ -198,7 +198,7 @@ const HTML = `
 <div id="about">
   <header>
     <button id="about-x" aria-label="close">&times;</button>
-    <h1>E D E N</h1>
+    <h1>H A B I T A T</h1>
     <div class="tag">Two creatures with neural networks for brains, in a garden,
       working out where they are.</div>
     <div class="sub">Everything below the garden is read off the live simulation.
@@ -275,7 +275,7 @@ const HTML = `
     <p>This is what happens in a single cycle, and every step of it is visible in
       a panel while it runs:</p>
     <div class="walk">
-      <div class="step"><span class="n">1</span><div>Adam's hunger reaches
+      <div class="step"><span class="n">1</span><div>Atlas's hunger reaches
         <em>0.81</em>. You can watch that bar fill.</div></div>
       <div class="step"><span class="n">2</span><div>His eye renders the garden at
         <em>24×18 pixels</em> — genuinely all he can see. There is a red smear on
@@ -499,7 +499,7 @@ export class About {
     this.back.tabIndex = -1;
     this.back.setAttribute("role", "dialog");
     this.back.setAttribute("aria-modal", "true");
-    this.back.setAttribute("aria-label", "What Eden is and how it works");
+    this.back.setAttribute("aria-label", "What Habitat is and how it works");
     this.back.innerHTML = HTML;
     document.body.appendChild(this.back);
 

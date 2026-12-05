@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 import vm from "node:vm";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SRC = join(HERE, "..", "web", "eden.js");
+const SRC = join(HERE, "..", "web", "habitat.js");
 
 /* ── a tiny three.js, just enough for vectors and meshes ───────────── */
 class V3 {
@@ -77,7 +77,7 @@ function atStone(c, st, push = 1) {
 
 function fresh() {
   const ctx = load();
-  const a = creature("Adam"), b = creature("Eve");
+  const a = creature("Atlas"), b = creature("Nova");
   ctx.crew.push(a, b);
   return { ...ctx.__api, a, b };
 }
@@ -96,8 +96,8 @@ test("THE RULE: one creature cannot move a stone, however long it pushes", () =>
   const s = fresh();
   const st = s.stones[0];
   const before = st.mesh.position.clone();
-  atStone(s.a, st, 1);                       // Adam pushes
-  s.b.pushing = 0;                           // Eve does not
+  atStone(s.a, st, 1);                       // Atlas pushes
+  s.b.pushing = 0;                           // Nova does not
   for (let i = 0; i < 600; i++) s.updateStones(0.016);   // ten seconds of effort
   eq(st.mesh.position.distanceTo(before), 0, "the stone must not have moved");
   eq(s.a.pushed, 0, "and nothing must have been earned");
@@ -177,8 +177,8 @@ test("a completed stone credits both creatures", () => {
     if (st.placed) break;
   }
   ok(st.placed, "the stone should reach its slot");
-  eq(s.a.stonesHome, 1, "Adam credited");
-  eq(s.b.stonesHome, 1, "Eve credited");
+  eq(s.a.stonesHome, 1, "Atlas credited");
+  eq(s.b.stonesHome, 1, "Nova credited");
 });
 
 test("a placed stone stays placed and stops paying", () => {

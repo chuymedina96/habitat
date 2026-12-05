@@ -35,7 +35,7 @@ class World:
             self._spawn(WATER, 15)
 
         # One Tree, dead centre, unmissable. The story needs a thing that is
-        # both attractive and forbidden — and mechanically that is the whole
+        # both attractive and off-limits — and mechanically that is the whole
         # experiment: a food source with a consequence attached.
         self.tree = Thing(w / 2, h / 2, 26, TREE)
         self.things.append(self.tree)

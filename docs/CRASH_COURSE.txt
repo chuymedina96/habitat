@@ -1,23 +1,16 @@
 ================================================================================
-                         EDEN — A CRASH COURSE
+                         HABITAT — A CRASH COURSE
           The ideas behind the project, and where each one lives in the code
 ================================================================================
 
   How to read this: every section has two halves.
 
       THE IDEA    — the concept in plain words, no code.
-      IN EDEN     — what we actually built, with real numbers and file names.
+      IN HABITAT  — what we actually built, with real numbers and file names.
 
   Read the IDEA halves first if you only have ten minutes. Come back for the
-  IN EDEN halves when you are about to change something or explain it to
+  IN HABITAT halves when you are about to change something or explain it to
   someone.
-
-  Two corrections to things said in chat, up front:
-    - The creature's network has 32 hidden neurons, not 24. The README still
-      says 24; that number is from the older 2D version.
-    - When the AI planner is steering, the network DOES still learn — by
-      copying the planner (section 9). What it does not do in that mode is
-      learn "come/stop" obedience from you.
 
 
 --------------------------------------------------------------------------------
@@ -37,7 +30,7 @@
      8. Supervised learning / backpropagation
      9. Imitation (the student copies the teacher)
 
-   PART 3 — THE PIECES THAT MAKE EDEN SPECIAL
+   PART 3 — THE PIECES THAT MAKE HABITAT SPECIAL
     10. Senses: what goes IN
     11. Actions: what comes OUT
     12. Short-term memory (recurrence)
@@ -86,7 +79,7 @@
    When a neuron's output is near +1 or -1 we say it is "firing" or "lit".
    Near 0, it is quiet.
 
- IN EDEN
+ IN HABITAT
 
    web/brain.js — the whole thing is about 200 lines of plain JavaScript, on
    purpose, so anyone can read it. No AI library. The `think()` function is the
@@ -123,14 +116,14 @@
    "Hidden" just means you don't feed them or read them directly — they sit in
    the middle. "A 32-neuron brain" means 32 neurons in that middle layer.
 
- IN EDEN
+ IN HABITAT
 
    Each creature's network is:
 
        915 inputs  ──►  32 hidden neurons  ──►  12 outputs
 
    The 915 inputs and 12 outputs are broken down in sections 10 and 11.
-   Created in web/eden.js:  new Brain(N_SENSES, N_HIDDEN, N_OUT)
+   Created in web/habitat.js:  new Brain(N_SENSES, N_HIDDEN, N_OUT)
 
 
 --------------------------------------------------------------------------------
@@ -148,7 +141,7 @@
    good means finding better weights. Every learning method in Part 2 is just a
    different strategy for changing the weights.
 
- IN EDEN
+ IN HABITAT
 
    915 × 32 + 32 × 12  =  29,664 weights   (plus 44 biases)
 
@@ -168,10 +161,10 @@
    in, numbers flow left to right, decisions come out. That is why we call this
    kind of brain a REFLEX: it reacts to the present moment.
 
- IN EDEN
+ IN HABITAT
 
    Each creature does one forward pass every simulation step, many times a
-   second. `feel()` in web/eden.js packs the senses into one list of 915
+   second. `feel()` in web/habitat.js packs the senses into one list of 915
    numbers and calls `brain.think()`.
 
    This is what "the creature turned because a number changed" means: you can
@@ -184,15 +177,15 @@
 ================================================================================
 
  All four methods below do the same job — change the weights — but they differ
- in WHERE the "that was good / that was bad" signal comes from. Eden uses all of
+ in WHERE the "that was good / that was bad" signal comes from. Habitat uses all of
  them, at different times.
 
-     METHOD           THE SIGNAL COMES FROM             EDEN FILE / FUNCTION
+     METHOD           THE SIGNAL COMES FROM             HABITAT FILE / FUNCTION
      ---------------  --------------------------------  --------------------------
-     Evolution        who survived longest              eden.js  nextGeneration()
+     Evolution        who survived longest              habitat.js  nextGeneration()
      Reinforcement    a reward or punishment, later     brain.js reinforce()
      Supervised       a known correct answer, now       brain.js learn()
-     Imitation        the planner's choice = "correct"  eden.js  learnFromPlanner()
+     Imitation        the planner's choice = "correct"  habitat.js  learnFromPlanner()
 
 
 --------------------------------------------------------------------------------
@@ -217,11 +210,11 @@
    Why elitism matters: if every child is mutated, a lucky champion can be
    lost forever. Keeping one exact copy means you never go backwards.
 
- IN EDEN
+ IN HABITAT
 
    - fitness: mostly how long it stayed alive, plus food eaten, minus a penalty
-     for eating from the forbidden Tree, plus credit for helping the other
-     creature (web/eden.js, `get fitness()`).
+     for eating from the off-limits Tree, plus credit for helping the other
+     creature (web/habitat.js, `get fitness()`).
    - mutation: about 10% of weights get a small random nudge
      (brain.js `mutate()`).
    - children: creatures can now also have a child that mixes both parents'
@@ -251,7 +244,7 @@
    done instead. That makes it slow, but it works without anyone knowing the
    right answer.
 
- IN EDEN
+ IN HABITAT
 
    - Saying "good" or "no"/"don't" calls `brain.reinforce(+1)` or `(-1)` on the
      creature you're looking at.
@@ -281,7 +274,7 @@
    busy over the last few seconds, weighted toward the most recent. It's how
    an animal can learn from a treat that arrives after the trick.
 
- IN EDEN
+ IN HABITAT
 
    brain.js keeps a trace for every weight (`eIn`, `eHid`, `eOut`), updated
    each step. When you give a command, the trace is wiped first
@@ -308,7 +301,7 @@
    needs a "right answer" for every example, and in a garden nobody has one...
    which is what section 9 solves.
 
- IN EDEN
+ IN HABITAT
 
    brain.js `learn(target, mask, lr)`. Readable backpropagation for a single
    hidden layer, written out by hand.
@@ -328,7 +321,7 @@
    It's how a big, slow, expensive AI's skill can be squeezed into a tiny,
    fast, free one.
 
- IN EDEN
+ IN HABITAT
 
    This is one of the most interesting parts of the project.
 
@@ -340,7 +333,7 @@
      3. Record how close they were — the AGREEMENT %, shown on screen.
      4. Use the planner's move as the right answer and run `learn()`.
 
-   (web/eden.js, `learnFromPlanner()`.) Only the 4 action outputs are taught.
+   (web/habitat.js, `learnFromPlanner()`.) Only the 4 action outputs are taught.
    The 8 "talk" outputs are deliberately left alone — see section 15.
 
    And evolution switches what it selects for: when the planner is driving,
@@ -350,7 +343,7 @@
 
 
 ================================================================================
- PART 3 — THE PIECES THAT MAKE EDEN SPECIAL
+ PART 3 — THE PIECES THAT MAKE HABITAT SPECIAL
 ================================================================================
 
 --------------------------------------------------------------------------------
@@ -367,7 +360,7 @@
    tiny, the network effectively can't hear hunger. Multiplying a quiet input
    up so it can be heard is called a GAIN.
 
- IN EDEN
+ IN HABITAT
 
      WHAT                        HOW MANY   NOTES
      --------------------------  --------   -----------------------------------
@@ -387,14 +380,14 @@
 
    Why vision is a small blurry grid and not a real picture: a real image
    would need a much bigger, black-box network, and you couldn't draw it on
-   screen. The point of Eden is that you can SEE what goes in.
+   screen. The point of Habitat is that you can SEE what goes in.
 
 
 --------------------------------------------------------------------------------
  11. ACTIONS: WHAT COMES OUT  (the 12 outputs)
 --------------------------------------------------------------------------------
 
- IN EDEN
+ IN HABITAT
 
      4 action outputs:   forward, turn, eat, push
      8 "concept" outputs: they do nothing to the body. They are broadcast for
@@ -421,7 +414,7 @@
    It's short-term memory — a few seconds of "what was I doing" — not memories
    of yesterday.
 
- IN EDEN
+ IN HABITAT
 
    The 32 hidden values from last frame come back as 32 of the inputs. They're
    multiplied by 0.9 each time (`MEM_LEAK`), so anything not actively refreshed
@@ -440,9 +433,9 @@
      - FAST and automatic: catching a ball, flinching. Cheap, instant, dumb.
      - SLOW and deliberate: deciding to go to the kitchen. Expensive, smart.
 
-   Eden copies that split.
+   Habitat copies that split.
 
- IN EDEN
+ IN HABITAT
 
      REFLEX NET (the small network)          AI PLANNER (a large language model)
      ------------------------------------    -------------------------------------
@@ -493,7 +486,7 @@
    ignore you, reinforce it, and watch it start listening. That arc is the
    demo.
 
- IN EDEN — what happens to one sentence
+ IN HABITAT — what happens to one sentence
 
      you speak
         │
@@ -540,7 +533,7 @@
    water when it "hears" that neuron. Nobody defined a word, yet a signal now
    has a meaning both sides use. That would be language from scratch.
 
- IN EDEN
+ IN HABITAT
 
    Channel 1 — RAW SIGNALS (neural net to neural net, no language):
      Each creature's 8 concept outputs go straight into the other creature's
@@ -566,7 +559,7 @@
    a prompt, watch it say it cooperates, and you've proved nothing — you just
    read your own sentence back.
 
- IN EDEN
+ IN HABITAT
 
    The project's governing rule: every claim about the creatures is MEASURED
    from the world, never asserted in a prompt.
@@ -633,7 +626,7 @@
    LLM             Large language model (GPT, Claude, Gemini...). The planner.
    MUTATION        Small random changes to weights.
    NEUROEVOLUTION  Improving networks by evolution instead of backpropagation.
-   PLANNER         The LLM layer that picks goals in Eden.
+   PLANNER         The LLM layer that picks goals in Habitat.
    RECURRENT       A network that loops back on itself; has short-term memory.
    REFLEX NET      The small network; reacts to the present moment.
    REINFORCEMENT   Learning from reward/punishment after the fact.
@@ -648,7 +641,7 @@
 --------------------------------------------------------------------------------
 
    web/brain.js       The neural network: think, reinforce, learn, mutate.
-   web/eden.js        The garden: world, senses (feel), commands, evolution,
+   web/habitat.js        The garden: world, senses (feel), commands, evolution,
                       imitation, drawing. The big one (~3,900 lines).
    web/planner.js     The AI planner: when to think, what to ask, steering
                       toward the chosen goal, judging whether plans worked.

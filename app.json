@@ -1,5 +1,5 @@
 {
-  "name": "eden",
+  "name": "habitat",
   "description": "Two creatures in a garden, with neural networks for brains and a language model for deliberation.",
   "repository": "https://github.com/",
   "keywords": ["neural-network", "simulation", "three.js", "llm"],

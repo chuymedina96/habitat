@@ -113,7 +113,7 @@ await test("in-flight map is emptied afterwards, so it cannot leak", async () =>
 /* ── throttling: the timer-driven kinds cannot flood ───────────────── */
 await test("dialogue is throttled to one call per interval", async () => {
   const api = reset();
-  respond = async () => ({ text: "Adam: hi\nEve: hi" });
+  respond = async () => ({ text: "Atlas: hi\nEve: hi" });
   await api.ask("dialogue", { a: 1 });
   await api.ask("dialogue", { a: 2 });
   await api.ask("dialogue", { a: 3 });

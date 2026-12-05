@@ -1,4 +1,4 @@
-# Eden 3D — spec sheet
+# Habitat 3D — spec sheet
 
 **One line:** two characters walk a garden in real 3D, each with a neural network
 for a brain, and you can drop into their heads and see the world through the same

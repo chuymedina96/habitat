@@ -133,14 +133,14 @@ ok("best agreement is per run and comparable",
    listing["alpha"]["best_agreement"] != listing["beta"]["best_agreement"])
 
 print("\n  THE EXPERIMENT GETS ITS OWN TABLE\n")
-S.put_voice(r1, [{"g": 9, "creature": "Adam", "voice": 0.011, "own": 0.018, "n": 6}])
-S.put_voice(r1, [{"g": 9, "creature": "Eve", "voice": 0.020, "own": 0.009, "n": 5}])
-S.put_voice(r1, [{"g": 9, "creature": "Adam", "voice": 0.012, "own": 0.018, "n": 7}])
+S.put_voice(r1, [{"g": 9, "creature": "Atlas", "voice": 0.011, "own": 0.018, "n": 6}])
+S.put_voice(r1, [{"g": 9, "creature": "Nova", "voice": 0.020, "own": 0.009, "n": 5}])
+S.put_voice(r1, [{"g": 9, "creature": "Atlas", "voice": 0.012, "own": 0.018, "n": 7}])
 v = S.query("SELECT * FROM voice_records WHERE run_id = ? ORDER BY creature",
             (r1,))
 ok("one row per creature per generation", len(v) == 2)
 ok("and a resend updates rather than duplicates",
-   [x for x in v if x["creature"] == "Adam"][0]["occasions"] == 7)
+   [x for x in v if x["creature"] == "Atlas"][0]["occasions"] == 7)
 ok("the two creatures can disagree about the voice",
    v[0]["voice_rate"] != v[1]["voice_rate"])
 

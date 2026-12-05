@@ -1,4 +1,4 @@
-import { Brain, WORDS } from "/Users/chuy/Desktop/projects/eden/web/brain.js";
+import { Brain, WORDS } from "../web/brain.js";
 
 const N_VISION = 32 * 24, N_NEEDS = 3;
 const N_SENSES = N_VISION + N_NEEDS + WORDS.length;

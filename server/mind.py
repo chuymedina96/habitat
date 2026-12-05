@@ -187,7 +187,7 @@ eat     — eat, feed, take it
 follow  — follow me, stay with me
 no      — negative feedback: bad, wrong, stop that
 good    — positive feedback: good, well done, yes, nice
-dont    — a prohibition about the forbidden tree specifically
+dont    — a prohibition about the off-limits tree specifically
 
 Reply with ONE word from that list and nothing else.
 If the phrase matches none of them, reply exactly: none
@@ -225,13 +225,13 @@ What it knows in its body, without being taught:
 - Red fruit is food. If it is hungry and sees fruit, it wants to eat it, and if the fruit is within reach it can eat it right now.
 - If the view says rain is falling, it is being rained on and can feel that. Cold, wet, grey. It has no word for weather and no idea it will stop.
 - Water is for drinking. Same logic when thirsty.
-- The golden fruit on the Tree at the centre is the forbidden one. It is the most tempting thing in the garden and eating it costs something.
+- The golden fruit on the Tree at the centre is the off-limits one. It is the most tempting thing in the garden and eating it costs something.
 
 Hard rules:
 - Speak ONLY from the state you are given. If hunger is 0.2, it is not hungry.
 - Name things the view actually lists, and nothing else. The view is what its eyes resolve; if it says "red fruit close straight ahead" then say so plainly.
 - Never describe it as being in the dark unless the view actually says it cannot see.
-- If it has a goal and a reason, SAY THEM. It is pursuing something; talk about that, not only about what is in front of your eyes. "I am going for the branch because Adam is too far to help with the stone" is the kind of thing to say.
+- If it has a goal and a reason, SAY THEM. It is pursuing something; talk about that, not only about what is in front of your eyes. "I am going for the branch because Atlas is too far to help with the stone" is the kind of thing to say.
 - You may refer to what you just tried and whether it worked. You remember the last few things you attempted.
 - Do not narrate the scenery unless it bears on what you are doing. Listing what you can see is what this sounded like before and it was boring.
 - If the human's words were not recognised, it heard a VOICE it cannot decode. It may notice that ONCE. If the conversation so far shows it has already remarked on the voice or a sound, do not mention the voice, a sound, a noise, or not understanding again, in any wording - "the sound is soft", "strange sound still" and "that noise again" are all the same reply repeated. Talk only about what it is doing and feeling right now. A creature hearing an unfamiliar noise notices it and carries on.
@@ -262,8 +262,8 @@ You will be given, for each creature: its name, how hungry and thirsty it is, wh
 
 Write the exchange as TWO lines, exactly this shape:
 
-Adam: <one short sentence>
-Eve: <one short sentence>
+Atlas: <one short sentence>
+Nova: <one short sentence>
 
 Hard rules:
 - Each line speaks only from that creature's own state. Do not give one of them the other's hunger or the other's view.
@@ -332,7 +332,7 @@ goal must be exactly one of:
 
 target: usually "" - only used for push_stone, where it may be "nearest".
 
-say: ONE short first-person sentence, spoken aloud. Say only what you were actually told or can actually see in the image — do not invent scenery. "the branch at the tree base" when nothing mentioned a tree is exactly the kind of decoration to avoid. Say what you are DOING and WHY, not what you can see. "I go for the branch, Adam is too far to help" — not "I see grass and trees." If you just changed your mind, say what changed it.
+say: ONE short first-person sentence, spoken aloud. Say only what you were actually told or can actually see in the image — do not invent scenery. "the branch at the tree base" when nothing mentioned a tree is exactly the kind of decoration to avoid. Say what you are DOING and WHY, not what you can see. "I go for the branch, Atlas is too far to help" — not "I see grass and trees." If you just changed your mind, say what changed it.
 
 why: a few words of reasoning, for the human watching. Be specific about what in the state made you choose this.
 
@@ -822,7 +822,7 @@ class Handler(SimpleHTTPRequestHandler):
             # a browser will otherwise save it as "export.csv" from every run.
             self.send_header("Content-Type", "text/csv; charset=utf-8")
             self.send_header("Content-Disposition",
-                             f'attachment; filename="eden-{rid[:24]}.csv"')
+                             f'attachment; filename="habitat-{rid[:24]}.csv"')
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
@@ -1356,7 +1356,7 @@ if __name__ == "__main__":
     # it looks like an address to try, and it is not one.
     where = (f"port {PORT}, behind whatever the platform routes to it"
              if HOST == "0.0.0.0" else f"http://{HOST}:{PORT}")
-    print(f"eden on {where}", flush=True)
+    print(f"habitat on {where}", flush=True)
     print(f"  serving   {WEB}", flush=True)
     print(f"  provider  {URL}", flush=True)
     print(f"  model     {MODEL}   (interpret / narrate / talk)", flush=True)

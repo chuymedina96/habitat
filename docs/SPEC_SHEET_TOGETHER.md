@@ -1,4 +1,4 @@
-# Eden — two minds that need each other
+# Habitat — two minds that need each other
 
 **One line:** give them a problem neither can solve alone, and let communication
 become the solution rather than the decoration.
@@ -173,7 +173,7 @@ only task that pays:
 `N_SENSES`, which invalidates every saved brain. This needs a deliberate reset
 and a version bump on `eden.best` in localStorage, not a silent break.
 
-### 3.3 The creator's voice, measured
+### 3.3 The operator's voice, measured
 
 This is the thing worth watching: does a creature that obeys the voice outlive
 one that ignores it?
@@ -268,7 +268,7 @@ only succeed is not measuring anything.
 
 1. **Population size.** Two creatures is the story; eight would evolve far
    faster. Keep two on screen and breed from a larger hidden pool?
-2. **Does the Tree interact with shelter?** A forbidden fruit that clears hunger
+2. **Does the Tree interact with shelter?** A off-limits fruit that clears hunger
    instantly becomes very tempting when you are also freezing.
 3. **Should the human be able to push?** Helping them move a stone is a lovely
    moment, but it lets the player solve the coordination problem for them and

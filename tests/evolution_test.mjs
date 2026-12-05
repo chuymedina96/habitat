@@ -20,7 +20,7 @@ const ok = (name, cond) => {
   else { fail++; console.log(`    FAIL  ${name}`); }
 };
 
-// The selection rule, extracted exactly as eden.js applies it.
+// The selection rule, extracted exactly as habitat.js applies it.
 const agreementOf = (c) => (c.agN || 0) < 30 ? null : c.agSum / c.agN;
 const scoreFor = (crew) => {
   const planned = crew.some((c) => c.wasPlanned);
@@ -38,24 +38,24 @@ const made = (over = {}) => ({
 console.log("\n  A PLANNED GENERATION STILL SELECTS SOMETHING\n");
 {
   // The exact configuration that was frozen: both creatures planned.
-  const adam = made({ name: "Adam", wasPlanned: true, fitness: 900,
+  const atlas = made({ name: "Atlas", wasPlanned: true, fitness: 900,
                       agSum: 40, agN: 100 });   // 0.40 agreement
-  const eve = made({ name: "Eve", wasPlanned: true, fitness: 100,
+  const nova = made({ name: "Nova", wasPlanned: true, fitness: 100,
                      agSum: 70, agN: 100 });    // 0.70 agreement
-  const champ = champion([adam, eve]);
+  const champ = champion([atlas, nova]);
   ok("a champion is chosen at all", !!champ);
   // The whole point: under a planner the better IMITATOR wins, not the creature
   // whose planner happened to score more food.
   ok("the better imitator wins, not the higher world fitness",
-     champ.name === "Eve");
-  ok("and world fitness does not decide it", champ.fitness < adam.fitness);
+     champ.name === "Nova");
+  ok("and world fitness does not decide it", champ.fitness < atlas.fitness);
 }
 
 console.log("\n  UNPLANNED GENERATIONS STILL SELECT ON SURVIVAL\n");
 {
-  const a = made({ name: "Adam", fitness: 900, agSum: 10, agN: 100 });
-  const b = made({ name: "Eve", fitness: 100, agSum: 90, agN: 100 });
-  ok("with no planner, world fitness decides", champion([a, b]).name === "Adam");
+  const a = made({ name: "Atlas", fitness: 900, agSum: 10, agN: 100 });
+  const b = made({ name: "Nova", fitness: 100, agSum: 90, agN: 100 });
+  ok("with no planner, world fitness decides", champion([a, b]).name === "Atlas");
 }
 
 console.log("\n  A MIXED GENERATION COUNTS AS PLANNED\n");
@@ -63,12 +63,12 @@ console.log("\n  A MIXED GENERATION COUNTS AS PLANNED\n");
   // You can hold one creature yourself while the planner drives the other. The
   // scoring regime must be consistent across the pair, or the two are ranked on
   // different quantities and the comparison is meaningless.
-  const held = made({ name: "Adam", wasPlanned: false, fitness: 5000,
+  const held = made({ name: "Atlas", wasPlanned: false, fitness: 5000,
                       agSum: 5, agN: 100 });
-  const driven = made({ name: "Eve", wasPlanned: true, fitness: 10,
+  const driven = made({ name: "Nova", wasPlanned: true, fitness: 10,
                         agSum: 60, agN: 100 });
   ok("one planned creature puts the whole generation on imitation",
-     champion([held, driven]).name === "Eve");
+     champion([held, driven]).name === "Nova");
 }
 
 console.log("\n  TOO LITTLE DATA IS NOT A SCORE OF ZERO\n");
